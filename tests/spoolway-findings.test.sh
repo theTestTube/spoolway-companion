@@ -2,7 +2,8 @@
 # Offline test for the shipped run-report.sh and findings.sh: a crossed
 # threshold files one run report per run, none crossed files nothing, a run whose later laps
 # repaired the earlier findings crosses nothing, a finding without evidence is
-# dropped, a sixth is cut, and no open digest exits 3. `gh` and `spoolway` are fakes on PATH that
+# dropped, a sixth is cut, a finding whose pipeline variant is missing, wrong or unresolvable is
+# dropped or refused, and no open digest exits 3. `gh` and `spoolway` are fakes on PATH that
 # record their calls; nothing reaches GitHub or the network.
 # Usage: tests/spoolway-findings.test.sh (needs bash, jq and awk)
 
@@ -19,9 +20,12 @@ pass() { printf 'ok   %s\n' "$1"; }
 fail() { printf 'FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '     %s\n' "$2"; failures=$((failures + 1)); }
 check() { if eval "$2"; then pass "$1"; else fail "$1" "${3:-}"; fi; }
 
-mkdir -p "$work/bin" "$work/home/queue" "$work/app/scripts/spoolway"
+mkdir -p "$work/bin" "$work/home/queue" "$work/app/scripts/spoolway" "$work/app/.spoolway/pipelines"
 shipped="$repo/claude-plugin/spoolway/types/scripts/spoolway"
 cp "$shipped"/*.sh "$work/app/scripts/spoolway/"
+# The task's pipeline file, in the checkout the script sits in: `developing@1.9` is the value
+# every block below names unless a test moves it.
+printf 'version: "1.9"\nsteps: []\n' > "$work/app/.spoolway/pipelines/developing.yml"
 export CALLS="$work/calls" DIGEST_URL=
 
 # spoolway: `eval` answers one ledger row for run r1, `doctor` reports the problems in $DOCTOR_PROBLEMS.
@@ -147,8 +151,8 @@ check "signals refuses to run on another step's stage" '[ $rc -eq 64 ]'
 
 # --- findings.sh --------------------------------------------------------------------------------
 
-block() { # <title> <evidence>
-  printf '## %s\n- class: bug\n- evidence: %s\n- where: task t1\n- type: Developing\n- priority: P1-high\n\n' "$1" "$2"
+block() { # <title> <evidence> [pipeline]
+  printf '## %s\n- class: bug\n- evidence: %s\n- where: task t1\n- type: Developing\n- priority: P1-high\n- pipeline: %s\n\n' "$1" "$2" "${3-developing@1.9}"
 }
 make_task report
 mkdir -p "$scratch"
@@ -221,6 +225,50 @@ check "findings: none admitted writes no comment" '[ $rc -eq 0 ] && ! grep -q "i
 make_task report
 run findings.sh write
 check "findings: no findings.md writes no comment" '[ $rc -eq 0 ] && ! grep -q "issue comment" "$CALLS"'
+
+# The variant: the task's pipeline and the version of its pipeline file. A file in the checkout
+# the script sits in is read first; the project home's local/pipelines is the fallback.
+make_task report
+mkdir -p "$scratch"
+block "from the checkout" "file:1" > "$scratch/findings.md"
+run findings.sh write
+check "findings: a variant file in the script's checkout is rendered" \
+  '[ $rc -eq 0 ] && grep -q -- "- Variant: \`developing@1.9\`" "$BODY_OUT"' "rc=$rc $(cat "$work/err")"
+
+make_task report
+mkdir -p "$scratch"
+rm -f "$work/app/.spoolway/pipelines/developing.yml"
+mkdir -p "$work/home/local/pipelines"
+printf 'version: "2.0"\nsteps: []\n' > "$work/home/local/pipelines/developing.yml"
+block "from the project home" "file:1" "developing@2.0" > "$scratch/findings.md"
+run findings.sh write
+check "findings: a variant file under the project home's local/pipelines is rendered" \
+  '[ $rc -eq 0 ] && grep -q -- "- Variant: \`developing@2.0\`" "$BODY_OUT"' "rc=$rc $(cat "$work/err")"
+rm -f "$work/home/local/pipelines/developing.yml"
+printf 'version: "1.9"\nsteps: []\n' > "$work/app/.spoolway/pipelines/developing.yml"
+
+make_task report
+mkdir -p "$scratch"
+printf '## no variant\n- class: bug\n- evidence: file:1\n- where: task t1\n- type: Developing\n- priority: P1-high\n\n' > "$scratch/findings.md"
+run findings.sh write
+check "findings: a block with no pipeline field is dropped, naming the expected value" \
+  '[ $rc -eq 0 ] && ! grep -q "issue comment" "$CALLS" && grep -q "pipeline is not the expected developing@1.9" "$work/err"' "rc=$rc $(cat "$work/err")"
+
+make_task report
+mkdir -p "$scratch"
+block "wrong variant" "file:1" "developing@9.9" > "$scratch/findings.md"
+run findings.sh write
+check "findings: a block naming a different variant is dropped, naming the expected value" \
+  '[ $rc -eq 0 ] && ! grep -q "issue comment" "$CALLS" && grep -q "pipeline is not the expected developing@1.9" "$work/err"' "rc=$rc $(cat "$work/err")"
+
+make_task report
+mkdir -p "$scratch"
+rm -f "$work/app/.spoolway/pipelines/developing.yml"
+block "unresolved" "file:1" > "$scratch/findings.md"
+run findings.sh write
+check "findings: no version resolves exits 2 REFUSED and writes nothing" \
+  '[ $rc -eq 2 ] && grep -q "^REFUSED:" "$work/err" && ! grep -q "issue comment" "$CALLS"' "rc=$rc $(cat "$work/err")"
+printf 'version: "1.9"\nsteps: []\n' > "$work/app/.spoolway/pipelines/developing.yml"
 
 echo
 if [ "$failures" -eq 0 ]; then
