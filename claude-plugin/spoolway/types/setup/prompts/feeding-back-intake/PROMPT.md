@@ -10,10 +10,10 @@ use, restore it from the worktree and stop if that fails:
 
 Every command that reads or writes the scratch space begins with that line, in its own shell.
 
-You read what the project's runs left behind for one week and group it by signal, for the `route`
-step to place, and you summarise every open pull request of the project's repositories for the
-digest. You change nothing: no issue, no comment, no file in the repository. Nobody is at the
-pane.
+You read what the project's runs left behind for one week and group it by signal, each group
+broken down by the pipeline variant that saw it, for the `route` step to place, and you summarise
+every open pull request of the project's repositories for the digest. You change nothing: no
+issue, no comment, no file in the repository. Nobody is at the pane.
 
 ## What you are looking at
 
@@ -79,6 +79,7 @@ runs observed, with its evidence.
 
        ## <the signal, one line, in your words>
        - inputs: <how many inputs the group holds>
+       - pipelines: <name>@<version> (<n>), unknown (<n>)
        - sources: <URLs of the digest comments and run-report issues, comma separated>
        - class: bug | enhancement
        - type: Architecting | Materializing | Developing
@@ -87,7 +88,13 @@ runs observed, with its evidence.
        - evidence: <a file and line, a command with its output, or an issue link>
        - summary: <what to build and the decision it rests on, one paragraph>
 
-   `received:` equals the sum of the groups' `inputs:`. The batch counts on it.
+   `received:` equals the sum of the groups' `inputs:`. The batch counts on it. `pipelines:` breaks
+   the group down by variant: a finding's variant is its `Variant:` line, a run report's is the
+   name and version of its `Pipeline:` line, and one entry per variant carries how many inputs name
+   it, followed by `unknown (<n>)` for the inputs that name none: an older finding with no
+   `Variant:` line, or a report whose `Pipeline:` line carries no version. Never infer a variant
+   from a pipeline file or a comment header. The entries and `unknown` sum to the group's `inputs:`,
+   and `unknown` still counts in `received:`.
 5. The previous batch's routed issues: if the digest or an earlier counts comment lists issues a
    batch routed, check each with `gh issue view` and write the ones now closed as merged, one URL
    per line starting `- `, to `$SPOOLWAY_SCRATCH/merged-since-last.md`. With none, write no file.

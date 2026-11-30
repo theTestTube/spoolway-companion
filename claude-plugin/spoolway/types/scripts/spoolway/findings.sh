@@ -16,10 +16,16 @@
 #   - where: <the task, issue or pull request it was seen in>
 #   - type: Architecting | Materializing | Developing
 #   - priority: <a suggested priority, such as P1-high, or none>
+#   - pipeline: <the task's pipeline:>@<the version: of .spoolway/pipelines/<name>.yml, else
+#     <the project home>/local/pipelines/<name>.yml>
 #
 # A finding without evidence is dropped, as at the backing gate, and so is one with a field
-# missing or out of its values. At most five are written, in the order given: the lane puts the
-# most severe first. A run with none writes no comment.
+# missing or out of its values, including a `pipeline` that is not the task's variant. The
+# variant is the task's `pipeline:` and the top-level `version:` of `<name>.yml` in the checkout
+# the script sits in, else in the project home's `local/pipelines/`. No version resolves: exit 2
+# with a line starting `REFUSED:`, writing nothing, so the lane keeps the findings in its
+# handoff. At most five are written, in the order given: the lane puts the most severe first. A
+# run with none writes no comment.
 #
 # The digest issue is the open issue of that repository whose title starts with
 # "weekly digest". Feeding-back opens it, or a person does. This script opens no
@@ -61,11 +67,33 @@ if [ ! -s "$source_file" ]; then
   exit 0
 fi
 
+# The variant every admitted finding must name: the task's `pipeline:` and the top-level
+# `version:` of its pipeline file, read from the checkout this script sits in (`<checkout>/
+# .spoolway/pipelines/<name>.yml`), else from the project home two levels above the task file
+# (`<home>/local/pipelines/<name>.yml`). No version resolves: refuse, writing nothing, so the
+# lane's existing fallback keeps the findings in its handoff.
+pipeline=$(frontmatter_value "$task_file" pipeline)
+root=$(cd "$here/../.." && pwd)
+home=$(cd "$(dirname "$task_file")/.." && pwd)
+version=
+for dir in "$root/.spoolway/pipelines" "$home/local/pipelines"; do
+  file=$dir/$pipeline.yml
+  [ -f "$file" ] || continue
+  version=$(awk '/^version:[ \t]*/ { v = $0; sub(/^version:[ \t]*/, "", v); gsub(/[\047"]/, "", v); sub(/[ \t\r]+$/, "", v); print v; exit }' "$file")
+  [ -n "$version" ] && break
+done
+if [ -z "$pipeline" ] || [ -z "$version" ]; then
+  name=${pipeline:-<none>}
+  echo "REFUSED: no pipeline version resolves for finding variant \`$name\`: looked in $root/.spoolway/pipelines/$name.yml and $home/local/pipelines/$name.yml" >&2
+  exit 2
+fi
+expected="$pipeline@$version"
+
 mkdir -p "$scratch"
 body=$scratch/findings.body.md
-# One pass: a block is admitted when its five fields are there and within their values. Admitted
+# One pass: a block is admitted when its six fields are there and within their values. Admitted
 # blocks past the fifth are counted, never written.
-summary=$(awk -v max="$MAX_FINDINGS" -v out="$body.blocks" '
+summary=$(awk -v max="$MAX_FINDINGS" -v out="$body.blocks" -v expected="$expected" '
   function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
   function flush(   why) {
     if (title == "") return
@@ -75,16 +103,17 @@ summary=$(awk -v max="$MAX_FINDINGS" -v out="$body.blocks" '
     else if (where == "") why = "no place it was seen"
     else if (type != "Architecting" && type != "Materializing" && type != "Developing") why = "type is none of Architecting, Materializing, Developing"
     else if (priority == "") why = "no suggested priority"
+    else if (pipeline != expected) why = "pipeline is not the expected " expected
     if (why != "") { dropped++; printf "findings: dropped (%s): %s\n", why, title > "/dev/stderr" }
     else if (kept >= max) { over++; printf "findings: not written, past the limit of %d: %s\n", max, title > "/dev/stderr" }
     else {
       kept++
-      printf "### %s\n\n- Class: `%s`\n- Evidence: %s\n- Seen in: %s\n- Suggested type: %s\n- Suggested priority: %s\n\n", title, class, evidence, where, type, priority > out
+      printf "### %s\n\n- Class: `%s`\n- Evidence: %s\n- Seen in: %s\n- Suggested type: %s\n- Suggested priority: %s\n- Variant: `%s`\n\n", title, class, evidence, where, type, priority, expected > out
     }
     title = ""
   }
   BEGIN { printf "" > out }
-  /^## / { flush(); title = trim(substr($0, 4)); class = evidence = where = type = priority = ""; next }
+  /^## / { flush(); title = trim(substr($0, 4)); class = evidence = where = type = priority = pipeline = ""; next }
   title != "" && /^[ \t]*-[ \t]*[a-z]+:/ {
     line = $0; sub(/^[ \t]*-[ \t]*/, "", line)
     key = line; sub(/:.*$/, "", key)
@@ -94,6 +123,7 @@ summary=$(awk -v max="$MAX_FINDINGS" -v out="$body.blocks" '
     else if (key == "where") where = value
     else if (key == "type") type = value
     else if (key == "priority") priority = value
+    else if (key == "pipeline") pipeline = value
   }
   END { flush(); printf "%d %d %d\n", kept, dropped, over }
 ' "$source_file")
