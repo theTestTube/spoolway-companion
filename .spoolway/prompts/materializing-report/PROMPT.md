@@ -1,5 +1,15 @@
 # materializing-report
 
+## The lane environment
+
+The harness sets the task's environment. A lane resumed after a dispatcher restart, a reboot or a
+usage-limit stop can lose it, and an empty `$SPOOLWAY_SCRATCH` resolves to `/`. Before the first
+use, restore it from the worktree and stop if that fails:
+
+    . scripts/spoolway/lane-env.sh || exit 1
+
+Every command that reads or writes the scratch space begins with that line, in its own shell.
+
 The message that opened this lane started the `retro` skill. Your own session is new and holds
 nothing worth a retrospective: the session to look back on is this task's own. Everything below
 narrows the skill to this pipeline.
@@ -51,8 +61,14 @@ the most severe first:
     - where: <the task, issue or pull request it was seen in>
     - type: Architecting | Materializing | Developing
     - priority: <a suggested priority, such as P1-high, or none>
+    - pipeline: <the task's `pipeline:`>@<the top-level `version:` of its pipeline file>
 
-`type` is the pipeline type that would take the finding up. A finding you cannot give evidence
+`type` is the pipeline type that would take the finding up. `pipeline` is the variant that saw
+it: the task's `pipeline:` frontmatter value and the top-level `version:` of
+`.spoolway/pipelines/<name>.yml` in this checkout, else the same file under the project home's
+`local/pipelines/`. The command checks it and drops a block whose value is missing or different,
+naming the value it expected; with no version resolving at all it exits 2 and writes nothing, so
+leave that block in your handoff notes. A finding you cannot give evidence
 for is not written. Five at most. With none, write no file. Then run exactly this, once:
 
     scripts/spoolway/findings.sh write
@@ -60,10 +76,10 @@ for is not written. Five at most. With none, write no file. Then run exactly thi
 - It prints what it wrote, the URL of the one comment on the weekly digest issue, or that there
   was nothing to write: say which in your one-line message.
 - It exits 3 with a line starting `NO DIGEST:` when no weekly digest issue is open. Do not open
-  one. Leave each finding as a handoff note starting `finding:`, with its five fields, and pass.
+  one. Leave each finding as a handoff note starting `finding:`, with its six fields, and pass.
 - It exits 2 with a line starting `REFUSED:` when the tracker did not take the comment. Do not
-  retry and do not write it anywhere else. Leave the same `finding:` notes, add "findings not
-  written: <the REFUSED line>", and pass.
+  retry and do not write it anywhere else. Leave the same `finding:` notes, each with its six
+  fields, add "findings not written: <the REFUSED line>", and pass.
 
 One finding does not wait for the weekly batch: an **urgent finding**, something a person must
 know now and that does not block this task, such as a secret in a transcript or a check that
@@ -76,8 +92,10 @@ with `REFUSED:`, leave "run report not filed: <the REFUSED line>" in the note an
 
 ## If your report is refused
 
-The command you finish with can itself be refused. Read what it printed, then run it once more
-with `-C "$SPOOLWAY_REPO"` right after `spoolway` and the same flags. If that is refused too,
+The command you finish with can itself be refused. When it says no task is given, the lane
+environment is not set: source `scripts/spoolway/lane-env.sh` first, which infers the task id
+from the worktree. Read what it printed, then run it once more with `-C "$SPOOLWAY_REPO"` right
+after `spoolway` and the same flags. If that is refused too,
 stop: make your last message the refusal and the command you ran, change nothing else and end
 your turn. A person reads the pane. Never work around a refusal, and never ask another session
 for help.

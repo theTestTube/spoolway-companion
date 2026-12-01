@@ -214,15 +214,97 @@ frontmatter_has_key() {
   ' "$1"
 }
 
+# lane_root [<dir>]: the worktree root of the lane that runs in <dir>, when it sits in a worktree
+# named `<home>/worktrees/task-<id>`. Nothing when it does not: a command step runs in the main
+# checkout, and a person's session in the project's own tree, and neither is a lane.
+lane_root() {
+  local dir=${1:-$PWD} root
+  root=$(git -C "$dir" rev-parse --show-toplevel 2> /dev/null) || root=$dir
+  case $root in */worktrees/task-*) printf '%s\n' "$root" ;; *) return 1 ;; esac
+}
+
+# lane_id [<dir>]: the task id the lane worktree in <dir> names, `task-<id>` without the prefix.
+lane_id() {
+  local root
+  root=$(lane_root "${1:-$PWD}") || return 1
+  printf '%s\n' "${root##*/task-}"
+}
+
+# lane_task_file [<dir>]: the task file of the lane worktree in <dir>, `queue/<id>.md` in its
+# home, or `archive/<id>.md` once the task is archived. Nothing when neither exists.
+lane_task_file() {
+  local root home id file
+  root=$(lane_root "${1:-$PWD}") || return 1
+  home=$(dirname "$(dirname "$root")")
+  id=${root##*/}; id=${id#task-}
+  file=$home/queue/$id.md
+  [ -f "$file" ] || file=$home/archive/$id.md
+  [ -f "$file" ] || return 1
+  printf '%s\n' "$file"
+}
+
+# lane_env [<dir>]: the lane's own environment, inferred from the worktree path when spoolway did
+# not hand it over — a lane resumed after a dispatcher restart, a reboot or a usage-limit stop.
+# <dir> defaults to the current directory. Prints `export` lines for SPOOLWAY_TASK,
+# SPOOLWAY_TASK_FILE, SPOOLWAY_SCRATCH, SPOOLWAY_WORKTREE and SPOOLWAY_REPO, so a caller sets them
+# with `eval "$(lane_env)"`. Prints nothing and fails when <dir> is not a lane worktree or the
+# task file is missing. A value already set wins.
+lane_env() {
+  local root home id task_file repo
+  root=$(lane_root "${1:-$PWD}") || return 1
+  home=$(dirname "$(dirname "$root")")
+  id=${root##*/}; id=${id#task-}
+  task_file=$home/queue/$id.md
+  [ -f "$task_file" ] || task_file=$home/archive/$id.md
+  [ -f "$task_file" ] || return 1
+  repo=$(sed -n 's/^root[[:space:]]*=[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$home/project.toml" 2> /dev/null | tail -n 1)
+  repo=${repo:-${SPOOLWAY_REPO:-}}
+  printf 'export SPOOLWAY_TASK=%q\n' "${SPOOLWAY_TASK:-$id}"
+  printf 'export SPOOLWAY_TASK_FILE=%q\n' "${SPOOLWAY_TASK_FILE:-$task_file}"
+  printf 'export SPOOLWAY_SCRATCH=%q\n' "${SPOOLWAY_SCRATCH:-$home/scratch/$id}"
+  printf 'export SPOOLWAY_WORKTREE=%q\n' "${SPOOLWAY_WORKTREE:-$root}"
+  [ -n "$repo" ] && printf 'export SPOOLWAY_REPO=%q\n' "$repo"
+  return 0
+}
+
+# lane_scratch [<dir>]: the task's scratch space, inferred from the worktree path in <dir>.
+lane_scratch() {
+  local root home id
+  root=$(lane_root "${1:-$PWD}") || return 1
+  home=$(dirname "$(dirname "$root")")
+  id=${root##*/}; id=${id#task-}
+  printf '%s\n' "$home/scratch/$id"
+}
+
+# require_scratch: the task's scratch space, or a loud failure. A caller that writes under
+# `$SPOOLWAY_SCRATCH` runs this first: an empty value used to resolve to `/`.
+require_scratch() {
+  if [ -z "${SPOOLWAY_SCRATCH:-}" ]; then
+    echo "require_scratch: SPOOLWAY_SCRATCH is empty; restore the lane environment with \`eval \"\$(scripts/spoolway/lane-env.sh)\"\` before writing to the scratch space" >&2
+    return 1
+  fi
+  printf '%s\n' "$SPOOLWAY_SCRATCH"
+}
+
 # task_scratch <task-file>: the task's scratch space, `scratch/<id>` in the project's home, where
 # the task file sits one level in (`queue/<id>.md`). A lane is handed the same directory as
 # SPOOLWAY_SCRATCH and a command step is handed nothing, so a script a lane runs takes the lane's
-# and a command step derives it from the task file.
+# and a command step derives it from the task file. Fails loudly when neither names one, so a
+# caller never writes under an empty path.
 task_scratch() {
-  local home
+  local home id
   if [ -n "${SPOOLWAY_SCRATCH:-}" ]; then echo "$SPOOLWAY_SCRATCH"; return; fi
+  if [ -z "${1:-}" ] || [ ! -f "$1" ]; then
+    echo "task_scratch: no task file and SPOOLWAY_SCRATCH is empty" >&2
+    return 1
+  fi
   home=$(cd "$(dirname "$1")/.." && pwd)
-  echo "$home/scratch/${SPOOLWAY_TASK:-$(frontmatter_value "$1" id)}"
+  id=${SPOOLWAY_TASK:-$(frontmatter_value "$1" id)}
+  if [ -z "$id" ]; then
+    echo "task_scratch: the task file names no id and SPOOLWAY_TASK is empty" >&2
+    return 1
+  fi
+  echo "$home/scratch/$id"
 }
 
 # issue_url <text>: succeeds when the text is the URL of one GitHub issue and nothing else.
@@ -259,6 +341,62 @@ branch_base() {
     if [ -z "$fewest" ] || [ "$count" -lt "$fewest" ]; then fewest=$count best=$candidate; fi
   done
   [ -n "$best" ] && echo "$best"
+}
+
+# merge_conflicts <root> <ref>: tries to merge <ref> into the checkout's HEAD without touching the
+# worktree. If it conflicts, sets `conflict_tree` to the tree git would write and `conflict_files`
+# to the conflicted paths, and returns 0. Returns 1 when the merge is clean. Returns 2, with an
+# ENVIRONMENT line, when git cannot run the merge at all.
+merge_conflicts() {
+  local root=$1 ref=$2 out rc
+  conflict_tree= conflict_files=()
+  out=$(git -C "$root" merge-tree --write-tree --name-only HEAD "$ref" 2> /dev/null) && rc=0 || rc=$?
+  case $rc in
+    0) return 1 ;;
+    1) ;;
+    *) echo "ENVIRONMENT: git merge-tree could not merge $ref into HEAD (exit $rc)" >&2; return 2 ;;
+  esac
+  conflict_tree=$(printf '%s\n' "$out" | head -n 1)
+  mapfile -t conflict_files < <(printf '%s\n' "$out" | tail -n +2 | awk 'NF == 0 { exit } { print }')
+  return 0
+}
+
+# conflict_hunks_are_pins: stdin is a file with git conflict markers; succeeds when each conflict
+# hunk's two sides are equal once the `verified_commit:` and `verified:` lines are taken out, so the
+# only lines the two sides disagree on are pin lines.
+conflict_hunks_are_pins() {
+  awk '
+    function pin(line) { return line ~ /^verified_commit:/ || line ~ /^verified:/ }
+    /^<<<<<<</ { ours = ""; theirs = ""; in_ours = 1; in_theirs = 0; next }
+    in_ours && /^=======$/ { in_ours = 0; in_theirs = 1; next }
+    in_theirs && /^>>>>>>>/ { if (ours != theirs) bad = 1; in_theirs = 0; next }
+    in_ours { if (!pin($0)) ours = ours $0 "\n"; next }
+    in_theirs { if (!pin($0)) theirs = theirs $0 "\n"; next }
+    END { exit bad }
+  '
+}
+
+# conflicts_only_pins <root> <tree> <ref> <path>...: succeeds when every conflicted path is a page
+# (one `.md` directly under PAGES_DIR) that exists on both sides and every one of its conflict
+# hunks differs only in the `verified_commit:` and `verified:` frontmatter lines. It is how a
+# conflict is told apart from one a person has to resolve.
+conflicts_only_pins() {
+  local root=$1 tree=$2 ref=$3; shift 3
+  local pages_dir rest path
+  pages_dir=$(companion_env PAGES_DIR)
+  pages_dir=${pages_dir#./}
+  pages_dir=${pages_dir%/}
+  [ -n "$pages_dir" ] || return 1
+  [ $# -gt 0 ] || return 1
+  for path in "$@"; do
+    rest=${path#"$pages_dir"/}
+    [ "$rest" != "$path" ] || return 1
+    case $rest in */* | "") return 1 ;; *.md) ;; *) return 1 ;; esac
+    git -C "$root" cat-file -e "HEAD:$path" 2> /dev/null || return 1
+    git -C "$root" cat-file -e "$ref:$path" 2> /dev/null || return 1
+    git -C "$root" show "$tree:$path" 2> /dev/null | conflict_hunks_are_pins || return 1
+  done
+  return 0
 }
 
 # no_arguments <step> [<argument>...]: for a command step's script that defines no argument
