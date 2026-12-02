@@ -13,7 +13,7 @@
 # compares like with like. A variant is a separate pipeline file. Run parameters live in the task
 # document, never here.
 
-version: "1.2"
+version: "1.3"
 
 description: >-
   One ticket becomes one pull request, with a pull request in each extra repository the task
@@ -140,7 +140,38 @@ steps:
     model: claude-sonnet-5-5
     effort: medium
     slot: false
+    on_pass: merge
+
+  # The closing step: the person's acceptance in `dod` is the merge signal. A command step only,
+  # run on the highest task of a chain (`last: true`), so its one asynchronous merge on the top
+  # pull request takes the whole downstack. `serial: true` lets one task merge at a time. Every
+  # pull request of the chain is re-read as green, open and not a draft before anything merges,
+  # and every `requires:` must be resolved; only an unfinished check waits, up to 35 minutes
+  # (CI_WAIT_SECONDS, inside `timeout: 45m`). A conflict on this pull request that touches the
+  # pages' pin lines alone exits to `repin`; anything else blocks through `spoolway report --block`.
+  # `loop: 3` is the first arrival plus two rounds through `repin`; the fourth blocks.
+  - id: merge
+    description: Merge the chain's pull requests bottom-up once dod has the person's acceptance, and close the chain's tickets.
+    run: scripts/spoolway/merge.sh
+    hide: true
+    serial: true
+    timeout: 45m
+    last: true
+    loop: 3
     on_pass: signals
+    on_fail: repin
+
+  # A conflict with the base in the pages' `verified_commit:`/`verified:` lines alone: the `pin`
+  # script merges the base keeping this branch's pins and moves them, without changing the task's
+  # diff, so `dod` is not run again. `repin`, not `pin`, because `pin`'s `on_pass` runs through
+  # `ci` → `dod`. No `on_fail`: a failed repin parks on `blocked`, like `pin` and `ci`.
+  - id: repin
+    description: Merge the base keeping this branch's page pins, and move them, after a pin-lines-only conflict at merge.
+    run: scripts/spoolway/pins.sh pin
+    hide: true
+    timeout: 5m
+    loop: 3
+    on_pass: merge
 
   # Run reports. The objective signals and their thresholds are these flags and nothing
   # else: the script refuses to run without every one, and no lane weighs them.
