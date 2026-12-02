@@ -24,16 +24,16 @@ for p in developing developing-sonnet-review; do
   f="$types/setup/pipelines/$p.yml"
   step=$(awk '/^  - id: dod$/ { on = 1; print; next } on && /^  - id: / { exit } on && !/^[ \t]*#/ { print }' "$f")
   ids=$(grep -E '^  - id: ' "$f" | sed 's/^  - id: //' | tr '\n' ' ')
-  check "$p: dod sits between ci and signals" 'case "$ids" in *"pin ci dod signals report"*) true ;; *) false ;; esac' "$ids"
+  check "$p: dod sits between ci and signals" 'case "$ids" in *"pin ci dod merge repin signals report"*) true ;; *) false ;; esac' "$ids"
   check "$p: dod is a Sonnet agent step at medium effort on developing-dod" \
     'grep -q "agent: claude" <<<"$step" && grep -q "prompt: developing-dod" <<<"$step" && grep -q "model: claude-sonnet-5-5" <<<"$step" && grep -q "effort: medium" <<<"$step"' "$step"
   check "$p: dod holds no concurrency slot" 'grep -qx "    slot: false" <<<"$step"'
   check "$p: dod has no on_fail, and ci none either" '! grep -q on_fail <<<"$step" && ! awk "/^  - id: ci\$/ {on=1;next} on && /^  - id: / {exit} on && !/^[ \t]*#/" "$f" | grep -q on_fail'
-  check "$p: ci passes on to dod, dod to signals" \
-    'awk "/^  - id: ci\$/ {on=1;next} on && /^  - id: / {exit} on" "$f" | grep -qx "    on_pass: dod" && grep -qx "    on_pass: signals" <<<"$step"'
+  check "$p: ci passes on to dod, dod on to merge" \
+    'awk "/^  - id: ci\$/ {on=1;next} on && /^  - id: / {exit} on" "$f" | grep -qx "    on_pass: dod" && grep -qx "    on_pass: merge" <<<"$step"'
 done
-check "developing is at 1.9 and the Sonnet variant at 1.2" \
-  'grep -qx "version: \"1.9\"" "$types/setup/pipelines/developing.yml" && grep -qx "version: \"1.2\"" "$types/setup/pipelines/developing-sonnet-review.yml"'
+check "developing is at 1.10 and the Sonnet variant at 1.3" \
+  'grep -qx "version: \"1.10\"" "$types/setup/pipelines/developing.yml" && grep -qx "version: \"1.3\"" "$types/setup/pipelines/developing-sonnet-review.yml"'
 
 # --- The prompts ------------------------------------------------------------------------------
 
@@ -43,8 +43,8 @@ check "the dod prompt asks one batch question and reads the handoff notes" 'grep
 up="$types/setup/prompts/developing-unblock/PROMPT.md"
 check "the unblock prompt sends a dod code fix back through ci, never past dod" \
   'grep -q "stopped on \`ci\`, or on \`dod\` after a code fix, once it is pushed: name \`ci\` as the next step" "$up" && grep -q "\-\-stage ci" "$up"'
-check "the unblock prompt pushes a ci or dod code fix, never force-pushes, before sending it back through ci" \
-  'grep -q "After a code fix to a \`ci\` or \`dod\` block, push the branch as it is" "$up" && grep -q "never$" "$up" && grep -q "a force-push, never re-run \`handover\`" "$up" && grep -q "then commit, push the branch and send the task back through \`ci\`" "$up"'
+check "the unblock prompt pushes a ci, dod or merge code fix, never force-pushes, before sending it back through ci" \
+  'grep -q "After a code fix to a \`ci\`, \`dod\` or \`merge\` block, push the branch as it is" "$up" && grep -q "never$" "$up" && grep -q "a force-push, never re-run \`handover\`" "$up" && grep -q "then commit, push the branch and send the task back through \`ci\`" "$up"'
 # Offline evidence for the live criterion that nobody answering leaves the task in `dod`: in both shipped
 # pipelines `dod` holds no slot, has no on_fail and no timeout, and the unblocker (prompt developing-unblock)
 # belongs to the `blocked` step alone, which no step routes to by on_pass or on_fail.

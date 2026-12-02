@@ -9,6 +9,9 @@
 set -u
 # Nothing from the caller's environment: the checks step runs this suite inside a task.
 unset "${!SPOOLWAY_@}"
+# The repositories below commit: give them an identity, so the test passes on a machine with none
+# (a CI runner, a fresh container) as well as on a developer's.
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 lib="$repo/claude-plugin/spoolway/types/scripts/spoolway/lib.sh"

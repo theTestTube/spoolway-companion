@@ -106,10 +106,52 @@ The run then goes:
    the same name, which now exists. `ci` waits on this pull request only.
 6. After `report`, `extra-cleanup` removes the library worktree once its branch is on the remote.
 
-Who merges the two pull requests, and in what order, is the consumer's process: the library first,
-here, so the shop's `main` never builds against a library change that is not merged. A task that
-waits on another project's work names it in `requires:`, which `handover.sh` renders as a
-`## Waits on` section of the pull request body.
+Who merges the two pull requests, and in what order, is `merge`'s job once the chain's top task has
+the person's acceptance in `dod` — a task that changes extra repositories is merged bottom-up
+there. A task that waits on another project's work names it in `requires:`, which `handover.sh`
+renders as a `## Waits on` section of the pull request body (for people), and `merge.sh` reads as
+the gate below.
+
+## The closing step, `merge`
+
+`merge` runs after `dod` and before `signals` in every Developing pipeline, as a command step
+with `last: true`: only the highest task of a chain runs it, and every task below walks past to
+`signals`. It merges nothing until its whole pre-flight has passed, then closes the tickets the
+workflow cannot reach.
+
+- **The order is fixed, never read from prose.** The top task walks `depends_on` down through the
+task files in the queue or the archive. For each task, bottom-up, it takes the extra repositories
+its `repos` lists, in that order, and finds each pull request by the task's branch name there.
+Last comes the top task's own pull request, merged through GitHub's asynchronous merge endpoint
+(`merge_method=merge`, the head just read as `sha`), which also merges the whole downstack. The
+`Merge order:` line and the `## Waits on` section `handover.sh` writes into the pull request body
+are informational; `merge.sh` reads neither. A task that needs another order is merged by a
+person by hand.
+- **The pre-flight.** Every pull request of the chain (each task's extras, then the top task's
+own) is re-read through the `check_target` verdict of `ci.sh`: green, open, not a draft, on the
+head the worktree is on. Only `pending` waits inside the step, up to 35 minutes
+(`CI_WAIT_SECONDS`); a head not yet the pushed commit (`stale`) counts as pending. A red check, a
+conflict beyond the pages' pin lines, a draft, a closed pull request or no check at all blocks.
+- **A partial merge.** If a merge fails after an earlier one went in, the step blocks naming every
+pull request that merged and the one that failed. Nothing is reverted. The script is idempotent:
+a resume at `merge` skips what merged, re-reads the rest and continues.
+- **A pin-lines-only conflict.** A conflict on the task's own pull request that touches only the
+pages' `verified_commit:`/`verified:` lines exits non-zero without reporting, and the step's
+`on_fail` sends the task to `repin` (`pins.sh pin`), which merges the base keeping this branch's
+pins and moves them. A pin-line conflict on an extra repository's pull request blocks: `repin`
+acts on this worktree only.
+- **`requires:` is a list of full URLs.** For every task of the chain the pre-flight checks each
+value: a pull request URL must be merged, an issue URL must be closed. Only an open one waits,
+within the same 35 minutes, so an unmet `requires:` never leaves a partial merge. Any value that
+is not a readable URL — `owner/repo#12`, free text — always blocks. Write the full URL:
+`https://github.com/<owner>/<repo>/pull/<n>` or `https://github.com/<owner>/<repo>/issues/<n>`.
+- **The tickets.** After the merges, `merge.sh` closes each chain task's `ticket:` when the task's
+frontmatter does not say `close_on_merge: false` and the issue carries neither `wayfinder:map` nor
+`ready-for-human`, in whatever repository it lives. It re-reads the body and blocks if a `- [ ]`
+remains, then closes like `.github/workflows/spoolway-issues.yml` does: a comment naming every
+merged pull request, `completed`, and the same queue-state labels removed. Only when the issue
+lives in the project's own repository does it wait up to 2 minutes for the workflow first. A
+ticket that must stay open is never touched; found closed, it blocks and is not reopened.
 
 ## The companion's templates
 

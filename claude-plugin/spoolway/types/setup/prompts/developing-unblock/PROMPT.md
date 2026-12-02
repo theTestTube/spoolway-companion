@@ -38,6 +38,13 @@ clearing it. This task only: the rest of the run is not yours.
      `stale-pages.md` yourself and never edit a page's pin;
    - the `pin` step stopped for any other reason: the pull request is already open, and sending
      the task back would squash it again;
+   - the `repin` step stopped: the pull request is already open, and a retry or a recompile now
+     would send the task back through a second squash. Name the page or the conflict;
+   - the `merge` step stopped for anything but a red check it names: a partial merge, an unmet
+     `requires:`, a conflict beyond the pages' pin lines, a ticket it could not close. The pull
+     requests may be partly merged, and nothing lands on your word: pause, naming what `merge`
+     said. Never merge, close or reopen anything yourself. A red check caused by the code is the
+     one exception: fix it as `ci`'s below, push, and name `ci`;
    - a choice the task and its issue do not settle.
    - the `dod` step stopped, in any way that needs the person: a criterion only a person can judge,
      a rejected criterion, an unanswered question, a handoff line starting `needs a person:` or
@@ -49,13 +56,17 @@ clearing it. This task only: the rest of the run is not yours.
    page write path as `.spoolway/prompts/developing-implement/PROMPT.md` says, in its step 4 of
    "Pages that cite what you changed". Stay inside the acceptance criteria and the
    non-goals. Run the typecheck and the single test files that cover what you changed,
-   then commit. After a code fix to a `ci` or `dod` block, push the branch as it is (`git push`, never
+   then commit. After a code fix to a `ci`, `dod` or `merge` block, push the branch as it is (`git push`, never
    a force-push, never re-run `handover`): `ci` reads the pull request's remote checks, so an unpushed fix is not judged.
 5. Your pass sends the task on: past an agent step that stopped, back through a command step
    that stopped. Choose where it goes:
    - stopped on `review`: name `review` as the next step. You never stand in for the review;
    - stopped on `ci`, or on `dod` after a code fix, once it is pushed: name `ci` as the next step (`--stage ci`). Never pass with
      no step named: that sends the task past `dod` to `signals`;
+   - stopped on `merge` after a code fix, once it is pushed: name `ci` as the next step, the same
+     way, so `ci` → `dod` → `merge` runs again. Stopped on `merge` for anything else: the task
+     stays for a person, so you pause and no pass of yours reaches it;
+   - stopped on `repin`: pause; it is a person's, and `on_pass` carries it back to `merge`;
    - stopped on any other step: pass, with no step named.
 6. Nobody is at the pane. Never ask a question and never use AskUserQuestion: decide, and leave
    the choice as a handoff note.

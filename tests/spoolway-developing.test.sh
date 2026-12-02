@@ -48,8 +48,12 @@ app="$work/app"
 mkdir -p "$app/scripts/spoolway" "$app/scripts/gates" "$work/bin" "$work/state"
 cp "$repo"/scripts/spoolway/*.sh "$app/scripts/spoolway/"
 # The plugin source is canonical for a shipped script: the installed copy is the revision this
-# repository took, and this suite drives what the plugin would write.
-cp "$repo"/claude-plugin/spoolway/types/scripts/spoolway/pins.sh "$app/scripts/spoolway/pins.sh"
+# repository took, and this suite drives what the plugin would write. lib.sh is paired with the
+# shipped pins.sh it backs: the shipped pins.sh rests on its two-step `own_step`, which the
+# installed lib.sh (a revision behind) predates.
+cp "$repo"/claude-plugin/spoolway/types/scripts/spoolway/pins.sh \
+   "$repo"/claude-plugin/spoolway/types/scripts/spoolway/lib.sh \
+   "$app/scripts/spoolway/"
 cp -r "$repo"/scripts/gates/. "$app/scripts/gates/"
 git -C "$app" init -q -b main
 git -C "$app" add -A

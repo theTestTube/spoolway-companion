@@ -409,19 +409,86 @@ no_arguments() {
   exit 64
 }
 
-# own_step <step> [<mode>]: a command step's script runs inside its own step and nowhere else.
-# Exits 64 unless the task document's `stage:` is the step. The stage is read from the
-# file, never from SPOOLWAY_STEP: a lane is handed that variable too, with its own step in it.
-# Called after the arguments are read and before anything is written. `mode` names a mode of the
-# script that only one step may run, for the message.
+# own_step <step>[|<step>...] [<mode>]: a command step's script runs inside its own step and
+# nowhere else. More than one step may share a script, written `pin|repin`: the first is the name
+# the refusal speaks, and the task may be on any of them. Exits 64 unless the task document's
+# `stage:` is one of them. The stage is read from the file, never from SPOOLWAY_STEP: a lane is
+# handed that variable too, with its own step in it. Called after the arguments are read and
+# before anything is written. `mode` names a mode of the script that only one step may run, for
+# the message.
 own_step() {
-  local step=$1 what=${2:+ $2} task_file=${SPOOLWAY_TASK_FILE:-} stage
+  local steps=$1 what=${2:+ $2} task_file=${SPOOLWAY_TASK_FILE:-} stage name
   if [ -z "$task_file" ] || [ ! -f "$task_file" ]; then
-    echo "$step: SPOOLWAY_TASK_FILE names no task file" >&2
+    echo "${steps%%|*}: SPOOLWAY_TASK_FILE names no task file" >&2
     exit 64
   fi
   stage=$(frontmatter_value "$task_file" stage)
-  [ "$stage" = "$step" ] && return 0
-  echo "$step: \`$(basename "$0")$what\` is the \`$step\` step and the task is on \`${stage:-no stage}\`. Only the dispatcher runs a step's script, when the task reaches the step: nothing was done. A lane never runs it; a person brings a stopped task back with \`spoolway resume <task> --stage $step\`" >&2
+  case "|$steps|" in
+    *"|${stage}|"*) [ -n "$stage" ] && return 0 ;;
+  esac
+  name=${steps%%|*}
+  echo "$name: \`$(basename "$0")$what\` is the \`${steps//|/ or }\` step and the task is on \`${stage:-no stage}\`. Only the dispatcher runs a step's script, when the task reaches the step: nothing was done. A lane never runs it; a person brings a stopped task back with \`spoolway resume <task> --stage $name\`" >&2
   exit 64
 }
+
+# check_target <label> <dir> <url>: sets `state` to green, red, pending, none, conflicting, stale,
+# closed or draft, and `detail` to the lines naming the checks behind it (stale: the two commits;
+# closed and draft: the pull request's own state). Sets `target_head` to the head read. The verdict
+# reads `mergeable`/`mergeStateStatus` and `state`/`isDraft` beside the checks: CONFLICTING is its own
+# state, an UNKNOWN mergeability is pending even when every check is green, and a pull request that
+# is merged or closed, or still a draft, is never read as green. stale means the pull request's head
+# is not the commit <dir> is on, so its checks are not those of this work and are not read. The
+# `ci` step waits on everything but red and conflicting; the `merge` step waits only on pending and
+# stale, and blocks on the rest.
+check_target() {
+  local dir=$2 url=$3 info json head local_head mergeable merge_state pr_state is_draft
+  local_head=$(git -C "$dir" rev-parse HEAD 2> /dev/null || true)
+  info=$(cd "$dir" && gh pr view "$url" --json headRefOid,mergeable,mergeStateStatus,state,isDraft 2> /dev/null || true)
+  head=$(printf '%s' "$info" | jq -r '.headRefOid // empty' 2> /dev/null || true)
+  mergeable=$(printf '%s' "$info" | jq -r '.mergeable // empty' 2> /dev/null || true)
+  merge_state=$(printf '%s' "$info" | jq -r '.mergeStateStatus // empty' 2> /dev/null || true)
+  pr_state=$(printf '%s' "$info" | jq -r '.state // empty' 2> /dev/null || true)
+  is_draft=$(printf '%s' "$info" | jq -r '.isDraft // empty' 2> /dev/null || true)
+  target_head=$head
+  if [ "$head" != "$local_head" ]; then
+    state=stale detail="  pull request head ${head:-unknown}, worktree ${local_head:-unknown}"
+    return
+  fi
+  if [ -n "$pr_state" ] && [ "$pr_state" != OPEN ]; then
+    state=closed detail="  the pull request is ${pr_state}"
+    return
+  fi
+  if [ "$mergeable" = CONFLICTING ] || [ "$merge_state" = DIRTY ]; then
+    state=conflicting detail=
+    return
+  fi
+  json=$(cd "$dir" && gh pr checks "$url" --json name,bucket,link 2> /dev/null || true)
+  if ! printf '%s' "$json" | jq -e 'type == "array" and length > 0' > /dev/null 2>&1; then
+    state=none detail=
+    return
+  fi
+  detail=$(printf '%s' "$json" | jq -r '.[] | select(.bucket == "fail" or .bucket == "cancel") | "  \(.name) (\(.bucket)): \(.link)"')
+  if [ -n "$detail" ]; then state=red; return; fi
+  detail=$(printf '%s' "$json" | jq -r '.[] | select(.bucket != "pass" and .bucket != "skipping") | "  \(.name) (\(.bucket)): \(.link)"')
+  if [ -n "$detail" ]; then state=pending; return; fi
+  if [ -z "$mergeable" ] || [ "$mergeable" = UNKNOWN ]; then
+    state=pending detail="  mergeability is UNKNOWN; GitHub has not finished computing it"
+    return
+  fi
+  if [ "$is_draft" = true ]; then
+    state=draft detail="  the pull request is a draft"
+    return
+  fi
+  state=green detail=
+}
+
+# pr_url <text>: succeeds when the text is the URL of one GitHub pull request and nothing else.
+pr_url() {
+  printf '%s\n' "$1" | grep -Eq '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+$'
+}
+
+# pr_repo <pull-request-url>: its `owner/repo`.
+pr_repo() { printf '%s\n' "$1" | sed -E 's#^https://github\.com/([^/]+/[^/]+)/pull/[0-9]+$#\1#'; }
+
+# pr_number <pull-request-url>: its number.
+pr_number() { printf '%s\n' "$1" | sed -E 's#^https://github\.com/[^/]+/[^/]+/pull/([0-9]+)$#\1#'; }

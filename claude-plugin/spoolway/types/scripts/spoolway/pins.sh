@@ -86,7 +86,7 @@ case $scope in
 esac
 [ $# -le 2 ] || { echo "usage: pins.sh status | check | pin [all]" >&2; exit 64; }
 # `status` and `check` write nothing and a lane runs them; `pin` commits and pushes.
-[ "$mode" = pin ] && own_step pin pin
+[ "$mode" = pin ] && own_step 'pin|repin' pin
 
 task_file=${SPOOLWAY_TASK_FILE:-}
 cd "$root"
