@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Written once by /spoolway-companion:setup from the companion's template, then yours: the
+# companion never updates it; a later bump prints the template's changes for you to apply.
+#
 # The `checks` step of the Developing pipeline: what CI runs on a pull request here, in the
 # task's worktree. tests/spoolway-developing.test.sh fails when the commands between the two
 # `gates` markers below and those of the Gates job in .github/workflows/ci.yml differ:

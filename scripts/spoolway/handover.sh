@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Written once by /spoolway-companion:setup from the companion's template, then yours: the
+# companion never updates it; a later bump prints the template's changes for you to apply.
+#
 # The `handover` step of the Developing pipeline: `spoolway stack` opens this task's pull
 # request, then the attribution trailer it appends is taken off the body and, for a task that
 # waits on another project, what it waits on is written at the top. Same name in every
