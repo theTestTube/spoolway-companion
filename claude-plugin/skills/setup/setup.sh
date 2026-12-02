@@ -6,7 +6,13 @@
 #   setup.sh plan <answers> [<consumer>]     what apply would do; writes nothing
 #   setup.sh apply <answers> [<consumer>]    add what is missing, on a branch, uncommitted
 #   setup.sh labels <owner/repo> [--create]  the spoolway:* labels the repository lacks
-#   setup.sh bump [<consumer>]               update the companion's install and retake what it ships
+#   setup.sh bump [<consumer>]               update the companion's install, retake what it ships in a
+#                                            checkout and branch of its own, and commit it there
+#   setup.sh pages <checkout>                the pages the consumer's stale-pages gate calls red there
+#   setup.sh pin-pages <checkout> <slug>...  move those pages' pins to the checkout's HEAD, one commit
+#   setup.sh bump-pr <checkout>              push the bump's branch and open its pull request, once green
+#   setup.sh bump-finish <checkout>          after the pull request is merged or closed: delete the
+#                                            remote and local branch and the checkout; refuses while open
 #   setup.sh memex plan|apply <answers>      the machine, not the checkout: memex's config and index timer
 #   setup.sh spoolway-version [<version>]    the spoolway update road: As-Is, copies, To-Be, direction
 #   setup.sh gap <to>                        releases in between, their notes and migrations, under ./.scratch/
@@ -24,7 +30,9 @@
 # What it never does: overwrite a file the consumer has, change an existing value in
 # .claude/settings.json, .spoolway/config.toml or .spoolway/companion.env (a differing value is
 # reported and kept), write a path .spoolway/plugin.lock lists but through types.sh write, touch
-# another plugin's entry or lock, commit, push or edit a label. A new consumer's settings gain two
+# another plugin's entry or lock, or edit a label. Only the bump road commits, pushes and opens a
+# pull request, and only from a checkout it created itself (a detached worktree under the git
+# directory): it never switches the branch of the checkout it was started in. A new consumer's settings gain two
 # things when they are missing: the companion's github pointer (`extraKnownMarketplaces`, no plugin
 # list, no ref or sha) and its `enabledPlugins` id. An inline entry of the companion is reported
 # and left as it is, and `bump` never edits settings.json at all. The revision a consumer took is
@@ -60,7 +68,7 @@ installed=$config_dir/plugins/installed_plugins.json
 
 die() { echo "spoolway-setup: $*" >&2; exit 1; }
 usage() {
-  echo "usage: setup.sh detect [<consumer>] | plan|apply <answers> [<consumer>] | labels <owner/repo> [--create] | bump [<consumer>] | memex plan|apply <answers> | spoolway-version [<version>] | gap <to> | probe <version> | probe-run [<dir>] | queue-snapshot | discover | salvage <task> | fresh-id <id>..." >&2
+  echo "usage: setup.sh detect [<consumer>] | plan|apply <answers> [<consumer>] | labels <owner/repo> [--create] | bump [<consumer>] | pages <checkout> | pin-pages <checkout> <slug>... | bump-pr <checkout> | bump-finish <checkout> | memex plan|apply <answers> | spoolway-version [<version>] | gap <to> | probe <version> | probe-run [<dir>] | queue-snapshot | discover | salvage <task> | fresh-id <id>..." >&2
   exit 64
 }
 say() { printf '%s\n' "$*"; }
@@ -693,8 +701,46 @@ labels() {
 
 # --- bump -------------------------------------------------------------------------------------
 
+# env_val <key> [<default>]: that key of the consumer's .spoolway/companion.env, as lib.sh reads it
+# (the last line, one pair of quotes off); the environment's value wins. Run it against $consumer.
+env_val() {
+  local key=$1 v=
+  if [ -n "${!key:-}" ]; then printf '%s\n' "${!key}"; return; fi
+  if [ -f "$consumer/$ENV_FILE" ]; then
+    v=$(grep -E "^$key=" "$consumer/$ENV_FILE" | tail -n 1 | cut -d= -f2-) || true
+    v=${v%$'\r'}; v="${v%"${v##*[![:space:]]}"}"
+    case $v in \"*\" | \'*\') v=${v:1:${#v}-2} ;; esac
+  fi
+  printf '%s\n' "${v:-${2:-}}"
+}
+
+# default_base: the ref the bump branches from and its pull request targets, as <branch> <ref>:
+# origin's default branch after a fetch. Without an origin it is the checkout's own HEAD, and the
+# pull request is left to the person.
+default_base() {
+  local head
+  if ! git -C "$consumer" remote get-url origin > /dev/null 2>&1; then printf '%s\n' "- HEAD"; return; fi
+  git -C "$consumer" fetch -q origin || die "git fetch origin failed; nothing was written"
+  head=$(git -C "$consumer" symbolic-ref -q --short refs/remotes/origin/HEAD 2> /dev/null || true)
+  if [ -z "$head" ]; then
+    git -C "$consumer" remote set-head origin -a > /dev/null 2>&1 || true
+    head=$(git -C "$consumer" symbolic-ref -q --short refs/remotes/origin/HEAD 2> /dev/null || true)
+  fi
+  [ -n "$head" ] || die "cannot tell origin's default branch; nothing was written"
+  printf '%s %s\n' "${head#origin/}" "$head"
+}
+
+# bump_paths <checkout>: sets $bump_branch, $bump_base_branch, $bump_base from the checkout.
+bump_paths() {
+  local gd
+  gd=$(git -C "$1" rev-parse --absolute-git-dir 2> /dev/null) && [ -f "$gd/spoolway-bump" ] || die "$1 is not a checkout this bump created"
+  bump_branch=$(git -C "$1" rev-parse --abbrev-ref HEAD)
+  case $bump_branch in spoolway-companion-*) ;; *) die "$1 is on $bump_branch, not a bump branch" ;; esac
+  IFS=' ' read -r bump_base_branch bump_base < "$gd/spoolway-bump"
+}
+
 bump() {
-  local rev old_root new_root t src prev s k id=$PLUGIN@$MARKETPLACE wmarket
+  local rev old_root new_root t src prev s k id=$PLUGIN@$MARKETPLACE wmarket origin gd wt branch base_branch base_ref base_sha
   [ -f "$consumer/$LOCK" ] || die "$consumer has no $LOCK; run setup first"
   command -v claude > /dev/null || die "no \`claude\` on PATH. Run \`claude plugin marketplace update $MARKETPLACE\` and \`claude plugin update $id --scope user\`, restart Claude Code, then bump again. Nothing was written"
   if [ -z "$(record "$id" gitCommitSha)" ]; then
@@ -709,7 +755,23 @@ bump() {
   CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1 claude plugin update "$id" --scope user < /dev/null || { note "to do: \`claude plugin update $id --scope user\` failed above; nothing was written"; return 0; }
   rev=$(record "$id" gitCommitSha)
   [ -n "$rev" ] || { note "to do: no user-scope record of $id after the update; nothing was written"; return 0; }
-  ensure_branch "spoolway-companion-${rev:0:12}"
+  # The bump writes in a checkout of its own, never in the one it was started in, so that checkout
+  # keeps its branch and its files (a spoolway task worktree stays on its task branch). The checkout
+  # is detached until there is something to commit: a bump with no changes creates no branch.
+  branch=spoolway-companion-${rev:0:12}
+  origin=$consumer
+  gd=$(git -C "$origin" rev-parse --path-format=absolute --git-common-dir)
+  wt=$gd/spoolway-bump/${rev:0:12}
+  if [ -e "$wt" ] || git -C "$origin" show-ref --verify --quiet "refs/heads/$branch"; then
+    note "to do: an earlier bump to ${rev:0:12} is unfinished (branch $branch, checkout $wt). Finish it with \`setup.sh bump-pr\` and \`bump-finish\`, or remove the checkout and the branch, then bump again. Nothing was written"
+    return 0
+  fi
+  read -r base_branch base_ref < <(default_base)
+  base_sha=$(git -C "$origin" rev-parse "$base_ref^{commit}")
+  mkdir -p "$gd/spoolway-bump"
+  git -C "$origin" worktree add -q --detach "$wt" "$base_sha"
+  consumer=$wt
+  [ -f "$consumer/$LOCK" ] || { git -C "$origin" worktree remove --force "$wt"; die "$base_branch has no $LOCK; run setup first"; }
   report_inline
   wmarket=$(enabled_wiki)
   if [ -n "$wmarket" ]; then
@@ -740,7 +802,139 @@ bump() {
       diff -u --label "a/$dst" --label "b/$t" "$consumer/$dst" "$src" || true
     fi
   done
-  say "left uncommitted on $(git -C "$consumer" rev-parse --abbrev-ref HEAD); $SETTINGS was not touched; restart Claude Code to load ${rev:0:12}"
+  if [ -z "$(git -C "$wt" status --porcelain)" ]; then
+    git -C "$origin" worktree remove --force "$wt"
+    say "nothing changed: no branch, no pull request; $SETTINGS was not touched; restart Claude Code to load ${rev:0:12}"
+    return 0
+  fi
+  git -C "$wt" switch -q -c "$branch"
+  printf '%s %s\n' "$base_branch" "$base_sha" > "$(git -C "$wt" rev-parse --absolute-git-dir)/spoolway-bump"
+  git -C "$wt" add -A
+  git -C "$wt" commit -q -m "chore(setup): bump the companion to ${rev:0:12}"
+  say "bump checkout	$wt"
+  say "bump branch	$branch	from $base_branch at ${base_sha:0:12}	committed ${rev:0:12}"
+  say "left on $branch in its own checkout, committed; $origin stays on its branch; $SETTINGS was not touched; restart Claude Code to load ${rev:0:12}"
+  pages "$wt"
+}
+
+# gate_records <checkout>: the stale-pages gate's records for the whole consumer, in the contract
+# scripts/spoolway/pins.sh documents, into $gate_out and $gate_rc. Sets $pages_dir; empty when the
+# consumer names no pages directory, which is no page pass.
+gate_records() {
+  local gate
+  consumer=$1
+  pages_dir=$(env_val PAGES_DIR); pages_dir=${pages_dir#./}; pages_dir=${pages_dir%/}
+  gate_out= gate_rc=0
+  [ -n "$pages_dir" ] || return 0
+  gate=$(env_val PAGES_GATE 'scripts/gates/run.sh stale-pages')
+  gate_out=$(cd "$consumer" && STALE_PAGES_RECORDS=1 env -u STALE_PAGES_SCOPE -u STALE_PAGES_BASE bash -c "$gate" 2>&1) || gate_rc=$?
+}
+
+# has_red_record: $gate_out holds a record of a page owed on the branch or the base. Exit 1 with
+# none means the gate judged nothing.
+has_red_record() { printf '%s\n' "$gate_out" | awk -F'\t' 'NF >= 7 && ($6 == "branch" || $6 == "base") { f = 1 } END { exit !f }'; }
+
+# pages <checkout>: every red page of the consumer's stale-pages gate, as the skill judges them.
+pages() {
+  local rec slug pin pin_hist deleted changed owed proof paths n=0
+  bump_paths "$1"
+  gate_records "$1"
+  if [ -z "$pages_dir" ]; then say "pages	none	no $ENV_FILE key PAGES_DIR: no page pass"; return 0; fi
+  if [ "$gate_rc" -gt 1 ] || { [ "$gate_rc" -eq 1 ] && ! has_red_record; }; then printf '%s\n' "$gate_out" >&2; die "the stale-pages gate did not run (exit $gate_rc, no record)"; fi
+  while IFS=$'\037' read -r slug pin pin_hist deleted changed owed proof; do
+    [ "$owed" = branch ] || [ "$owed" = base ] || continue
+    n=$((n + 1))
+    paths=$(printf '%s;%s\n' "$deleted" "$changed" | tr ';' '\n' | grep . | LC_ALL=C sort -u | tr '\n' ' ' || true)
+    say "stale page	$slug	pin ${pin:0:12}	deleted: ${deleted:-none}	changed: ${changed:-none}	compile proof: $proof"
+    if [ -n "$deleted" ]; then say "  it cites a deleted file: it does not hold; recompile it"; fi
+    if [ -n "$paths" ]; then say "  read: git -C $1 diff ${pin:-<pin>} -- $paths"; fi
+  done < <(printf '%s\n' "$gate_out" | awk -F'\t' 'NF >= 7' | tr '\t' '\037')
+  if [ $n -eq 0 ]; then say "pages	green	no page is stale"; return 0; fi
+  say "pages	$n stale	for each: read the diff against $pages_dir/<slug>.md; when it holds, \`setup.sh pin-pages $1 <slug>...\`; when it does not, recompile it through the consumer's write path and commit in $1"
+}
+
+# set_pin_lines <page> <verified_commit> <verified day>: writes those two frontmatter lines, in
+# place where the page has them and before the closing fence where it has not, touching nothing else.
+set_pin_lines() {
+  awk -v commit="verified_commit: $2" -v day="verified: $3" '
+    $0 == "---" && fences < 2 {
+      if (++fences == 2) { if (!hc) print commit; if (!hd) print day }
+      print; next }
+    fences == 1 && index($0, "verified_commit:") == 1 { print commit; hc = 1; next }
+    fences == 1 && index($0, "verified:") == 1 { print day; hd = 1; next }
+    { print }' "$1" > "$1.pin"
+  cat "$1.pin" > "$1"
+  rm -f "$1.pin"
+}
+
+# pin-pages <checkout> <slug>...: moves the pins of pages the skill read and found to hold, in one
+# commit that changes those two frontmatter lines and nothing else. A page that cites a deleted
+# file, or that no red record names, is refused.
+pin_pages() {
+  local co=$1 slug rec head day prefix f
+  shift
+  [ $# -ge 1 ] || usage
+  bump_paths "$co"
+  gate_records "$co"
+  [ -n "$pages_dir" ] || die "no $ENV_FILE key PAGES_DIR: there are no pages to pin"
+  [ -z "$(git -C "$co" status --porcelain)" ] || die "$co has uncommitted changes: commit them first, a pin names a commit"
+  for slug in "$@"; do
+    f=$pages_dir/$slug.md
+    [ -f "$co/$f" ] || die "no page $f"
+    rec=$(printf '%s\n' "$gate_out" | awk -F'\t' -v s="$slug" 'NF >= 7 && $1 == s && ($6 == "branch" || $6 == "base") { print; exit }')
+    [ -n "$rec" ] || die "$slug is not red: nothing to pin"
+    [ -z "$(printf '%s\n' "$rec" | cut -f4)" ] || die "$slug cites a deleted file and cannot hold: recompile it"
+  done
+  head=$(git -C "$co" rev-parse HEAD)
+  day=$(date +%F)
+  for slug in "$@"; do set_pin_lines "$co/$pages_dir/$slug.md" "$head" "$day"; done
+  prefix=$(env_val PAGES_COMMIT_PREFIX 'docs(pages):')
+  git -C "$co" add -A -- "$pages_dir"
+  git -C "$co" commit -q -m "$prefix re-verify $* after the companion bump"
+  say "pinned	$*	at ${head:0:12}"
+  pages "$co"
+}
+
+# bump-pr <checkout>: pushes the bump's branch and opens its pull request, once the tree is clean
+# and no page is red.
+bump_pr() {
+  local co=$1 url
+  bump_paths "$co"
+  [ -z "$(git -C "$co" status --porcelain)" ] || die "$co has uncommitted changes: commit them, a pull request carries commits"
+  gate_records "$co"
+  if [ -n "$pages_dir" ]; then
+    if [ "$gate_rc" -gt 1 ] || { [ "$gate_rc" -eq 1 ] && ! has_red_record; }; then printf '%s\n' "$gate_out" >&2; die "the stale-pages gate did not run (exit $gate_rc, no record)"; fi
+    if has_red_record; then
+      pages "$co"
+      die "pages are still stale: bring each to green first"
+    fi
+  fi
+  git -C "$co" remote get-url origin > /dev/null 2>&1 || die "no origin remote: push $bump_branch and open its pull request by hand, then bump-finish"
+  git -C "$co" push -q -u origin "$bump_branch"
+  url=$(cd "$co" && gh pr create --base "$bump_base_branch" --head "$bump_branch" \
+    --title "chore(setup): bump the companion to ${bump_branch#spoolway-companion-}" \
+    --body "A bump of the companion: the types, the lock and what the new revision adds, retaken by \`setup.sh bump\`. Every page the stale-pages gate checks was re-verified or recompiled before this branch was pushed.") || die "gh pr create failed; $bump_branch is pushed"
+  say "pull request	$url"
+  say "wait for it to be merged or closed, then \`setup.sh bump-finish $co\`"
+}
+
+# bump-finish <checkout>: once the pull request is merged or closed, deletes the remote and the
+# local branch and the checkout. While it is open, or unknown, it deletes nothing.
+bump_finish() {
+  local co=$1 state main
+  bump_paths "$co"
+  state=$(cd "$co" && gh pr view "$bump_branch" --json state --jq .state) || die "gh cannot read the pull request of $bump_branch; nothing was deleted"
+  case $state in
+    MERGED | CLOSED) ;;
+    *) say "pull request	$state	still not resolved: nothing was deleted"; return 75 ;;
+  esac
+  main=$(git -C "$co" worktree list --porcelain | sed -n '1s/^worktree //p')
+  if git -C "$co" ls-remote --exit-code --heads origin "$bump_branch" > /dev/null 2>&1; then
+    git -C "$co" push -q origin --delete "$bump_branch"
+  fi
+  git -C "$main" worktree remove --force "$co"
+  git -C "$main" branch -D "$bump_branch" > /dev/null
+  say "pull request	$state	deleted $bump_branch on origin and here, and the checkout $co"
 }
 
 # --- the spoolway update road ------------------------------------------------------------------
@@ -1073,6 +1267,10 @@ case "${1:-}" in
   apply) [ $# -ge 2 ] && [ $# -le 3 ] || usage; answers=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); consumer=$(consumer_dir "${3:-}"); apply ;;
   labels) [ $# -ge 2 ] && [ $# -le 3 ] || usage; labels "$2" "${3:-}" ;;
   bump) [ $# -le 2 ] || usage; consumer=$(consumer_dir "${2:-}"); bump ;;
+  pages) [ $# -eq 2 ] || usage; consumer=$(consumer_dir "$2"); pages "$consumer" ;;
+  pin-pages) [ $# -ge 3 ] || usage; consumer=$(consumer_dir "$2"); co=$consumer; shift 2; pin_pages "$co" "$@" ;;
+  bump-pr) [ $# -eq 2 ] || usage; consumer=$(consumer_dir "$2"); bump_pr "$consumer" ;;
+  bump-finish) [ $# -eq 2 ] || usage; consumer=$(consumer_dir "$2"); bump_finish "$consumer" ;;
   memex) [ $# -eq 3 ] && { [ "$2" = plan ] || [ "$2" = apply ]; } || usage; answers=$(cd "$(dirname "$3")" && pwd)/$(basename "$3"); [ -f "$answers" ] || die "no answers file $answers"; [ "$2" = plan ] && dry=1; memex_apply ;;
   spoolway-version) [ $# -le 2 ] || usage; consumer=$(consumer_dir); spoolway_version "${2:-}" ;;
   gap) [ $# -eq 2 ] || usage; consumer=$(consumer_dir); gap "$2" ;;

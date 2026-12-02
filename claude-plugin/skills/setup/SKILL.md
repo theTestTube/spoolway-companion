@@ -12,7 +12,7 @@ A person starts this in a consuming repo's checkout to set it up for the compani
 - `spoolway`, or a release number (`<version>`, with or without the `v`): **A spoolway update**, to that release, or to the latest when none is named
 - nothing: **A first install**
 
-It asks, `setup.sh` beside this file finds and writes. Every file lands uncommitted on a branch; the person reviews it, commits and opens the pull request. Never commit, push or open a pull request here.
+It asks, `setup.sh` beside this file finds and writes. On a first install and on a spoolway update, every file lands uncommitted on a branch; the person reviews it, commits and opens the pull request. Never commit, push or open a pull request there. A bump is the exception, and only it: it works in a checkout and on a branch of its own, and commits, pushes and opens its pull request itself (see A bump).
 
 `setup.sh` never overwrites a consumer file: in a file that exists it only adds missing keys or entries, and a differing value is reported and left. In a new consumer's `.claude/settings.json` it adds only the github pointer to the catalogue and the `enabledPlugins` id, when missing; an inline entry is reported and left, and a bump never edits that file. Do not edit a file by hand to get past what it kept or refused.
 
@@ -20,7 +20,11 @@ One part is the machine's, not the branch's. `setup.sh memex` writes memex's con
 
 ## A bump
 
-When the person asks for the companion's newest revision, run `bash <this skill's base directory>/setup.sh bump` from the checkout's root and show everything it printed. It takes no revision and never edits `.claude/settings.json`: it updates the catalogue and the companion (and llm-wiki, when enabled) at user scope, retakes the types and the lock, adds what is missing, and prints a diff for every copied template that changed upstream: the person applies those by hand. A `to do:` line is the person's. End by naming what it says to restart. Then stop.
+When the person asks for the companion's newest revision, run `bash <this skill's base directory>/setup.sh bump` from the checkout's root and show everything it printed. It takes no revision and never edits `.claude/settings.json`: it updates the catalogue and the companion (and llm-wiki, when enabled) at user scope, then cuts a worktree of its own from origin's default branch (under the git directory, detached), retakes the types and the lock there, adds what is missing, and prints a diff for every copied template that changed upstream: the person applies those by hand. The checkout you ran in keeps its branch and its files, a spoolway task worktree included. With nothing to change it creates no branch and says so; then name what it says to restart and stop. Otherwise it commits on `spoolway-companion-<rev>` in that worktree and lists every page the consumer's stale-pages gate calls red (`stale page` lines, each with the `git diff <pin> -- <paths>` to read; no `PAGES_DIR` means no page pass). A `to do:` line is the person's. Then, in the bump's checkout the output names:
+
+1. For each stale page, read its diff against the page. When the page still says what the code does, collect its slug; run `setup.sh pin-pages <checkout> <slug>...` once for those. A page that cites a deleted file, or no longer holds, is recompiled through the consumer's own write path (`PAGES_LOG`, `PAGES_COMPILE_PATTERN`, `PAGES_COMMIT_PREFIX` in `.spoolway/companion.env`; never name a compile skill of your own) and committed in the checkout, never pinned as it stands. Never edit `source_commit`. Run `setup.sh pages <checkout>` until it says `green`.
+2. `setup.sh bump-pr <checkout>` pushes the branch and opens the pull request; it refuses while a page is red or the tree is dirty. Do not merge it.
+3. Wait for the person to merge or close the pull request: run `setup.sh bump-finish <checkout>` now and then; it exits 75 and deletes nothing while the pull request is open. When it succeeds the remote branch, the local branch and the checkout are gone. Only then name what to restart, and stop.
 
 ## A first install
 

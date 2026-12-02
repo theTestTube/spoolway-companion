@@ -28,6 +28,8 @@ fail() { printf 'FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '     %s\n' "$2"; fa
 check() { if eval "$2"; then pass "$1"; else fail "$1" "${3:-}"; fi; }
 
 export HOME="$work/home"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+export GH_PR_LOG="$work/gh-pr.log" GH_PR_STATE="$work/gh-pr.state"
 mkdir -p "$HOME"
 export CLAUDE_CONFIG_DIR="$work/config"
 export STUB_SOURCES="$work/sources"
@@ -74,6 +76,8 @@ set -euo pipefail
 case "$1 $2" in
   "label list") cat "$GH_LABELS" ;;
   "label create") shift 2; printf '%s\n' "$*" >> "$GH_LOG" ;;
+  "pr create") shift 2; printf '%s\n' "$*" >> "$GH_PR_LOG"; echo https://example.test/pull/1 ;;
+  "pr view") cat "$GH_PR_STATE" 2> /dev/null || echo OPEN ;;
   *) echo "fake gh: unexpected $*" >&2; exit 2 ;;
 esac
 STUB
@@ -285,6 +289,11 @@ check "legacy: its settings entry is unchanged and the companion's pointer and i
 
 c=$work/mono
 commit_all "$c" "take the companion"
+# What setup left on its branch is merged, and the consumer works from its default branch with an origin.
+git -C "$c" switch -q trunk && git -C "$c" merge -q --ff-only spoolway-companion-setup && git -C "$c" branch -q -d spoolway-companion-setup
+git init -q --bare -b trunk "$work/origin.git"
+git -C "$c" remote add origin "$work/origin.git" && git -C "$c" push -q origin trunk && git -C "$c" remote set-head origin trunk
+with_handover=$(git -C "$c" rev-parse HEAD)
 rm "$c/scripts/spoolway/handover.sh"; commit_all "$c" "drop a script"
 # The settings as a person formats them, not as jq would: four-space indent, keys out of order.
 jq --indent 4 '{enabledPlugins, extraKnownMarketplaces}' "$c/.claude/settings.json" | sed 's/": /" :  /' > "$c/.claude/settings.json.new" && mv "$c/.claude/settings.json.new" "$c/.claude/settings.json"
@@ -294,7 +303,30 @@ for p in .spoolway/pipelines/materializing.yml scripts/spoolway/materializing-bi
   scripts/spoolway/materializing-gates.sh scripts/spoolway/materializing-handover.sh; do
   grep -qxF "$p" "$c/.spoolway/types.subset" || printf '%s\n' "$p" >> "$c/.spoolway/types.subset"
 done
+# A consumer with pages. The stub gate speaks the record contract: a page names the path it cites
+# (`cites:`) and carries its pin; it is red, owed by the branch, when that path changed since.
+printf 'PAGES_DIR=docs/pages\nPAGES_COMMIT_PREFIX=docs(pages):\nPAGES_GATE=bash %s\n' "$work/stub-gate.sh" >> "$c/.spoolway/companion.env"
+cat > "$work/stub-gate.sh" <<'GATE'
+#!/usr/bin/env bash
+[ -e "${STUB_GATE_BROKEN:-/nonexistent}" ] && { echo boom; exit 1; }
+red=0
+for f in docs/pages/*.md; do
+  slug=$(basename "$f" .md)
+  pin=$(sed -n 's/^verified_commit: //p' "$f"); cites=$(sed -n 's/^cites: //p' "$f")
+  changed=; owed=none
+  if ! git diff --quiet "$pin" -- "$cites"; then changed=$cites; owed=branch; red=1; fi
+  printf '%s\t%s\ttrue\t\t%s\t%s\tn/a\n' "$slug" "$pin" "$changed" "$owed"
+done
+if [ $red = 1 ]; then echo "=== RED"; exit 1; fi
+echo "=== GREEN"
+GATE
+mkdir -p "$c/docs/pages"
+now=$(git -C "$c" rev-parse HEAD)
+printf -- '---\ncites: .spoolway/plugin.lock\nverified_commit: %s\nverified: 2026-01-01\n---\nThe lock names a revision.\n' "$now" > "$c/docs/pages/lock-page.md"
+printf -- '---\ncites: scripts/spoolway/materializing-drafts.sh\nverified_commit: %s\nverified: 2026-01-01\n---\nThe drafts script.\n' "$with_handover" > "$c/docs/pages/script-page.md"
+printf -- '---\ncites: README.md\nverified_commit: %s\nverified: 2026-01-01\n---\nThe readme.\n' "$now" > "$c/docs/pages/readme-page.md"
 commit_all "$c" "format"
+git -C "$c" push -q origin trunk
 cp -a "$repo/claude-plugin" "$STUB_SOURCES/$NEW"
 printf '# a line the new revision adds\n' >> "$STUB_SOURCES/$NEW/templates/setup/hooks/github.sh"
 printf '# a line the new revision adds to drafts\n' >> "$STUB_SOURCES/$NEW/spoolway/types/scripts/spoolway/materializing-drafts.sh"
@@ -304,29 +336,90 @@ cp "$c/.spoolway/hooks/github.sh" "$work/github.sh.before"
 cp "$c/.claude/settings.json" "$work/settings.before"
 out=$(bash "$setup" bump "$NEW" "$c" 2>&1); status=$?
 check "bump takes no sha: a revision is the installed copy's, never an argument" '[ $status -eq 64 ]' "$out"
+# The person runs it from a spoolway task worktree: a linked checkout on a task branch, which must not move.
+tw=$work/taskwt
+git -C "$c" worktree add -q "$tw" -b task/some-task trunk
+echo "work in progress" > "$tw/untracked.txt"
+tw_before=$(snapshot "$tw"); tw_head=$(git -C "$tw" rev-parse HEAD)
 : > "$CLAUDE_CONFIG_DIR/claude.log"
-out=$(STUB_REV=$NEW bash "$setup" bump "$c" 2>&1); status=$?
-check "bump passes" '[ $status -eq 0 ]' "$out"
-check "bump leaves settings.json byte-identical, as a person formatted it" 'cmp -s "$c/.claude/settings.json" "$work/settings.before" && [ -z "$(git -C "$c" diff -- .claude/settings.json)" ]' "$(git -C "$c" diff -- .claude/settings.json)"
+out=$(STUB_REV=$NEW bash "$setup" bump "$tw" 2>&1); status=$?
+bw=$(sed -n 's/^bump checkout\t//p' <<<"$out")
+br=spoolway-companion-${NEW:0:12}
+check "bump passes" '[ $status -eq 0 ] && [ -d "$bw" ]' "$out"
+check "bump never switches the branch of the checkout it ran in: a task worktree keeps its branch and its files" \
+  '[ "$(git -C "$tw" rev-parse --abbrev-ref HEAD)" = task/some-task ] && [ "$(git -C "$tw" rev-parse HEAD)" = "$tw_head" ] && [ "$tw_before" = "$(snapshot "$tw")" ] && [ "$(git -C "$tw" status --porcelain)" = "?? untracked.txt" ]' "$(git -C "$tw" status --porcelain)"
+check "bump leaves settings.json byte-identical, as a person formatted it" 'cmp -s "$bw/.claude/settings.json" "$work/settings.before" && [ -z "$(git -C "$bw" diff HEAD~1 -- .claude/settings.json)" ]' "$(git -C "$bw" diff HEAD~1 -- .claude/settings.json)"
 check "bump updates the marketplace and the plugin, at user scope" \
   'grep -qx "plugin marketplace update spoolway-companion" "$CLAUDE_CONFIG_DIR/claude.log" && grep -qx "plugin update spoolway-companion@spoolway-companion --scope user" "$CLAUDE_CONFIG_DIR/claude.log" && ! grep -q -- "--scope project" "$CLAUDE_CONFIG_DIR/claude.log"' "$(cat "$CLAUDE_CONFIG_DIR/claude.log")"
-check "bump retakes the types and the lock" 'grep -qx "revision $NEW" "$c/.spoolway/plugin.lock"' "$out"
-check "bump writes back a missing consumer script" '[ -x "$c/scripts/spoolway/handover.sh" ]' "$out"
+check "bump retakes the types and the lock" 'grep -qx "revision $NEW" "$bw/.spoolway/plugin.lock"' "$out"
+check "bump writes back a missing consumer script" '[ -x "$bw/scripts/spoolway/handover.sh" ]' "$out"
 check "bump prints the template's change and leaves the consumer's copy alone" \
-  'grep -q "^+# a line the new revision adds" <<<"$out" && grep -q "template setup/hooks/github.sh changed upstream" <<<"$out" && cmp -s "$c/.spoolway/hooks/github.sh" "$work/github.sh.before"' "$out"
+  'grep -q "^+# a line the new revision adds" <<<"$out" && grep -q "template setup/hooks/github.sh changed upstream" <<<"$out" && cmp -s "$bw/.spoolway/hooks/github.sh" "$work/github.sh.before"' "$out"
 check "bump retakes the changed materializing type into the consumer" \
-  'grep -qx "# a line the new revision adds to drafts" "$c/scripts/spoolway/materializing-drafts.sh" && [ -x "$c/scripts/spoolway/materializing-drafts.sh" ]' "$out"
-check "bump works on its own branch and commits nothing" '[ "$(git -C "$c" rev-parse --abbrev-ref HEAD)" = spoolway-companion-${NEW:0:12} ] && [ -n "$(git -C "$c" status --porcelain)" ] && [ "$(git -C "$c" log -1 --format=%s)" = format ]'
+  'grep -qx "# a line the new revision adds to drafts" "$bw/scripts/spoolway/materializing-drafts.sh" && [ -x "$bw/scripts/spoolway/materializing-drafts.sh" ]' "$out"
+check "bump commits on a branch it created, in a checkout of its own, one commit ahead of the default branch" \
+  '[ "$(git -C "$bw" rev-parse --abbrev-ref HEAD)" = "$br" ] && [ -z "$(git -C "$bw" status --porcelain)" ] && [ "$(git -C "$bw" rev-list --count origin/trunk..HEAD)" = 1 ] && [ "$(git -C "$bw" log -1 --format=%s)" = "chore(setup): bump the companion to ${NEW:0:12}" ] && [ "$(git -C "$c" rev-parse --abbrev-ref HEAD)" = trunk ]' "$out"
+check "the bump lists the pages its retake made stale, with the diff to read, and not the green one" \
+  'grep -q "^stale page.lock-page" <<<"$out" && grep -q "^stale page.script-page" <<<"$out" && ! grep -q "readme-page" <<<"$out" && grep -q "read: git -C $bw diff $with_handover -- scripts/spoolway/materializing-drafts.sh" <<<"$out" && grep -q "pages.2 stale" <<<"$out"' "$out"
 
-commit_all "$c" "bumped"
+out=$(bash "$setup" bump-pr "$bw" 2>&1); status=$?
+check "bump-pr refuses while a page is stale, and pushes nothing" \
+  '[ $status -ne 0 ] && grep -q "pages are still stale" <<<"$out" && [ ! -s "$GH_PR_LOG" ] && [ -z "$(git -C "$c" ls-remote --heads origin "$br")" ]' "$out"
+out=$(bash "$setup" pin-pages "$bw" readme-page 2>&1); status=$?
+check "pin-pages refuses a page that is not stale" '[ $status -ne 0 ] && grep -q "not red" <<<"$out"' "$out"
+out=$(bash "$setup" pin-pages "$bw" lock-page 2>&1); status=$?
+check "pin-pages moves a page's pin to the checkout's HEAD in one commit and changes nothing else" \
+  '[ $status -eq 0 ] && grep -qx "verified_commit: $(git -C "$bw" rev-parse HEAD~1)" "$bw/docs/pages/lock-page.md" && [ "$(git -C "$bw" show --name-only --format= HEAD)" = docs/pages/lock-page.md ] && [ "$(git -C "$bw" diff HEAD~1 -- docs/pages/lock-page.md | grep -c "^[+-][^+-]")" = 4 ] && grep -q "^stale page.script-page" <<<"$out" && ! grep -q "^stale page.lock-page" <<<"$out"' "$out"
+# A page that no longer holds is recompiled through the consumer's write path, which moves its own pin.
+printf -- '---\ncites: scripts/spoolway/materializing-drafts.sh\nverified_commit: %s\nverified: 2026-12-02\n---\nThe drafts script, recompiled.\n' "$(git -C "$bw" rev-parse HEAD)" > "$bw/docs/pages/script-page.md"
+out=$(bash "$setup" bump-pr "$bw" 2>&1); status=$?
+check "bump-pr refuses a dirty tree" '[ $status -ne 0 ] && grep -q "uncommitted" <<<"$out"' "$out"
+commit_all "$bw" "docs(pages): recompile script-page"
+out=$(bash "$setup" pages "$bw" 2>&1)
+check "after the pins and the recompile no page is stale" 'grep -q "^pages.green" <<<"$out"' "$out"
+# A gate that crashes with exit 1 and no record judged nothing: neither pages nor bump-pr may call it green.
+export STUB_GATE_BROKEN=$work/broken
+: > "$STUB_GATE_BROKEN"
+out=$(bash "$setup" pages "$bw" 2>&1); status=$?
+out2=$(bash "$setup" bump-pr "$bw" 2>&1); status2=$?
+check "a gate that exits 1 with no record is a failure for pages and for bump-pr, which pushes nothing" \
+  '[ $status -ne 0 ] && [ $status2 -ne 0 ] && grep -q "did not run" <<<"$out" && grep -q "did not run" <<<"$out2" && ! grep -q "pages.green" <<<"$out" && [ -z "$(git -C "$c" ls-remote --heads origin "$br")" ]' "$out $out2"
+rm -f "$STUB_GATE_BROKEN"; unset STUB_GATE_BROKEN
+out=$(bash "$setup" bump-pr "$bw" 2>&1); status=$?
+check "bump-pr pushes the branch and opens the pull request against the default branch" \
+  '[ $status -eq 0 ] && grep -q "^pull request.https://example.test/pull/1" <<<"$out" && [ -n "$(git -C "$c" ls-remote --heads origin "$br")" ] && grep -q -- "--base trunk --head $br" "$GH_PR_LOG"' "$out $(cat "$GH_PR_LOG" 2>/dev/null)"
+
+echo OPEN > "$GH_PR_STATE"
+out=$(bash "$setup" bump-finish "$bw" 2>&1); status=$?
+check "bump-finish refuses while the pull request is open and deletes nothing" \
+  '[ $status -eq 75 ] && [ -d "$bw" ] && [ -n "$(git -C "$c" ls-remote --heads origin "$br")" ] && git -C "$c" show-ref --verify --quiet "refs/heads/$br"' "$out"
+# The pull request merges: the default branch takes the bump.
+git -C "$c" fetch -q origin && git -C "$c" merge -q --ff-only "origin/$br" && git -C "$c" push -q origin trunk
+echo MERGED > "$GH_PR_STATE"
+out=$(bash "$setup" bump-finish "$bw" 2>&1); status=$?
+check "bump-finish, the pull request merged, deletes the remote and local branch and the checkout" \
+  '[ $status -eq 0 ] && [ ! -e "$bw" ] && [ -z "$(git -C "$c" ls-remote --heads origin "$br")" ] && ! git -C "$c" show-ref --verify --quiet "refs/heads/$br" && ! git -C "$c" worktree list | grep -q spoolway-bump' "$out $(git -C "$c" worktree list)"
+git -C "$c" worktree remove --force "$tw"; git -C "$c" branch -q -D task/some-task
+rm -f "$GH_PR_STATE"
+
 lock_before=$(cat "$c/.spoolway/plugin.lock")
+heads_before=$(git -C "$c" branch --list | wc -l)
 out=$(STUB_REV=$NEW bash "$setup" bump "$c" 2>&1); status=$?
-check "a bump with nothing new keeps the lock, the types and settings.json" \
-  '[ $status -eq 0 ] && grep -q "kept the types: .spoolway/plugin.lock is at ${NEW:0:12}" <<<"$out" && [ "$lock_before" = "$(cat "$c/.spoolway/plugin.lock")" ] && cmp -s "$c/.claude/settings.json" "$work/settings.before"' "$out"
+check "a bump with nothing new keeps the lock, the types and settings.json, and creates no branch" \
+  '[ $status -eq 0 ] && grep -q "kept the types: .spoolway/plugin.lock is at ${NEW:0:12}" <<<"$out" && grep -q "nothing changed: no branch" <<<"$out" && [ "$lock_before" = "$(cat "$c/.spoolway/plugin.lock")" ] && cmp -s "$c/.claude/settings.json" "$work/settings.before" && [ "$heads_before" = "$(git -C "$c" branch --list | wc -l)" ] && [ ! -d "$c/.git/spoolway-bump/${NEW:0:12}" ] && [ -z "$(git -C "$c" ls-remote --heads origin "spoolway-companion-*")" ]' "$out"
 cp -a "$repo/claude-plugin" "$STUB_SOURCES/$NEWER"
 out=$(STUB_REV=$NEWER bash "$setup" bump "$c" 2>&1); status=$?
-check "a later revision moves the lock and still not settings.json" \
-  '[ $status -eq 0 ] && grep -qx "revision $NEWER" "$c/.spoolway/plugin.lock" && cmp -s "$c/.claude/settings.json" "$work/settings.before"' "$out"
+bw2=$(sed -n 's/^bump checkout\t//p' <<<"$out")
+check "a later revision moves the lock in its own checkout and still not settings.json" \
+  '[ $status -eq 0 ] && grep -qx "revision $NEWER" "$bw2/.spoolway/plugin.lock" && cmp -s "$bw2/.claude/settings.json" "$work/settings.before" && [ "$(git -C "$c" rev-parse --abbrev-ref HEAD)" = trunk ] && grep -qx "revision $NEW" "$c/.spoolway/plugin.lock"' "$out"
+out=$(STUB_REV=$NEWER bash "$setup" bump "$c" 2>&1); status=$?
+check "a second run of an unfinished bump stops before writing anything" '[ $status -eq 0 ] && grep -q "is unfinished" <<<"$out"' "$out"
+# The person closes the pull request unmerged (nothing was pushed): the checkout and the branch go.
+echo CLOSED > "$GH_PR_STATE"
+out=$(bash "$setup" bump-finish "$bw2" 2>&1); status=$?
+check "bump-finish of a closed pull request removes the checkout and the local branch, a remote branch that never existed included" \
+  '[ $status -eq 0 ] && [ ! -e "$bw2" ] && ! git -C "$c" show-ref --verify --quiet "refs/heads/spoolway-companion-${NEWER:0:12}"' "$out"
+rm -f "$GH_PR_STATE"
 
 c2=$(consumer nolockbump)
 out=$(bash "$setup" bump "$c2" 2>&1); status=$?
