@@ -607,15 +607,24 @@ SH
     stage=$(cd "$probe" && env -u SPOOLWAY_TASK -u SPOOLWAY_TASK_FILE -u SPOOLWAY_WORKTREE -u SPOOLWAY_REPO -u SPOOLWAY_SCRATCH -u SPOOLWAY_STEP \
       spoolway queue show probe 2> /dev/null | sed -n 's/^stage: //p')
     [ "$stage" = blocked ] && break
+    kill -0 "$dispatch_pid" 2> /dev/null || break # the dispatcher is gone: no stage will come
     sleep 0.2
     i=$((i + 1))
   done
   kill "$dispatch_pid" 2> /dev/null; wait "$dispatch_pid" 2> /dev/null; dispatch_pid=
   body=$(cd "$probe" && env -u SPOOLWAY_TASK -u SPOOLWAY_TASK_FILE -u SPOOLWAY_WORKTREE -u SPOOLWAY_REPO -u SPOOLWAY_SCRATCH -u SPOOLWAY_STEP \
     spoolway queue show probe 2> /dev/null)
-  check "a block reported by a command step wins over its non-zero exit and on_fail" \
-    '[ "$stage" = blocked ] && grep -q "blocked_from: merge" <<<"$body" && grep -q "probe blocked" <<<"$body"' "stage=$stage $(tail -5 "$work/dispatch.log")"
-  check "the on_fail step never ran" '! grep -q "repin" <<<"$body"' "$body"
+  # Every lane runs in a herdr pane, so a dispatcher refuses to start where no herdr server is
+  # reachable (a CI runner). That refusal is the one outcome reported as a skip, never as a pass:
+  # any other result that is not a block is still a failure. The proof runs where the Developing
+  # pipeline's `checks` step runs, inside a lane, and wherever herdr is.
+  if [ "$stage" != blocked ] && grep -q "no herdr server is reachable" "$work/dispatch.log"; then
+    printf 'skip the route proof: no herdr server is reachable, so no dispatcher can run here\n'
+  else
+    check "a block reported by a command step wins over its non-zero exit and on_fail" \
+      '[ "$stage" = blocked ] && grep -q "blocked_from: merge" <<<"$body" && grep -q "probe blocked" <<<"$body"' "stage=$stage $(tail -5 "$work/dispatch.log")"
+    check "the on_fail step never ran" '! grep -q "repin" <<<"$body"' "$body"
+  fi
 fi
 
 echo
