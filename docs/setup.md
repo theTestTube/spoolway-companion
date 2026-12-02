@@ -53,7 +53,8 @@ It asks, in order, one topic at a time, proposing an answer from what it found:
 
 Then it shows a summary of every file and key it will write, and writes nothing until the user
 confirms. It creates only the labels that are missing, and leaves its files uncommitted on a
-branch for the user to review.
+branch for the user to review. It never commits, pushes or opens a pull request; only a
+[bump](#a-version-bump) does.
 
 ## Memex upkeep
 
@@ -103,13 +104,30 @@ project enables that has no install record and prints the commands above for it.
 
 On a repository already on the companion, `setup.sh bump` runs `claude plugin marketplace update
 spoolway-companion` and `claude plugin update spoolway-companion@spoolway-companion --scope user`,
-takes the types and the lock again with `types.sh write` at the revision the update installed,
-writes any file and key the new version adds, and prints a diff for each copied template the new
-version changed, which it does not apply
+then cuts a worktree of its own from origin's default branch, under the git directory. It never
+switches the branch of the checkout it ran in: a spoolway task worktree keeps its task branch. In
+that worktree it takes the types and the lock again with `types.sh write` at the revision the
+update installed, writes any file and key the new version adds, and prints a diff for each copied
+template the new version changed, which it does not apply
 ([issue-tracking.md](issue-tracking.md#keeping-the-templates-current)). It takes no revision: the
 update brings the newest `main`. It never edits `.claude/settings.json`, so the file is
-byte-identical before and after, and an inline entry it finds there is reported and left. Restart
-Claude Code afterwards.
+byte-identical before and after, and an inline entry it finds there is reported and left. A bump
+with no changes creates no branch.
+
+With changes, the bump commits on `spoolway-companion-<rev>` and then leaves nothing behind:
+
+- **Pages.** When `.spoolway/companion.env` names `PAGES_DIR`, `setup.sh pages <checkout>` asks the
+  consumer's `PAGES_GATE` (records mode, default `scripts/gates/run.sh stale-pages`) which pages
+  are red, with the `git diff <pin> -- <paths>` to read. The skill reads each against its page;
+  `setup.sh pin-pages <checkout> <slug>...` moves the pin of those that still hold (one commit,
+  `verified_commit` and `verified:` alone), and a page that no longer holds is recompiled through the
+  consumer's own write path (`PAGES_LOG`, `PAGES_COMPILE_PATTERN`, `PAGES_COMMIT_PREFIX`).
+- **Pull request.** `setup.sh bump-pr <checkout>` pushes the branch and opens the pull request once
+  every page is green. The skill does not merge it: it waits until the person merges or closes it.
+- **Cleanup.** `setup.sh bump-finish <checkout>` refuses while the pull request is open; once it is
+  merged or closed it deletes the remote branch, the local branch and the bump's checkout.
+
+Restart Claude Code afterwards.
 
 ## A spoolway update
 

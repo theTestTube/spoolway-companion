@@ -187,6 +187,17 @@ installed "\"$OTHER_SHA\""
 run pre-tool-use "$(write_input Write "$project/.wiki/concepts/a.md")"; denied "block=true: Write under the protected path is denied"
 unset SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK
 
+# A write inside a bump's own checkout is judged by the lock that checkout carries.
+installed "\"$OTHER_SHA\""
+bump="$project/.git/spoolway-bump/aaaaaaaaaaaa"
+mkdir -p "$bump/.spoolway"
+printf 'plugin spoolway-companion\nrevision %s\n' "$OTHER_SHA" >"$bump/.spoolway/plugin.lock"
+run pre-tool-use "$(write_input Write "$bump/.wiki/concepts/a.md")"; expect_silent "bump checkout: its lock matches the install, so the page pass is not denied"
+run pre-tool-use "$(write_input Write "$project/.wiki/concepts/a.md")"; denied "bump checkout: the session's own checkout stays denied"
+printf 'plugin spoolway-companion\nrevision %s\n' "$LOCK_SHA" >"$bump/.spoolway/plugin.lock"
+run pre-tool-use "$(write_input Write "$bump/.wiki/concepts/a.md")"; denied "bump checkout: a lock that disagrees with the install is still denied"
+rm -rf "$project/.git"
+
 # 11. Never blocks: broken inputs still exit 0.
 setup broken
 printf '{not json' >"$config/plugins/installed_plugins.json"

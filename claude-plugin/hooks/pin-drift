@@ -184,6 +184,15 @@ pre_tool_use() {
   case "$path" in /*) ;; *) path="${cwd:-$project_dir}/$path" ;; esac
   case "$path/" in */"$protected"/*) ;; *) return ;; esac
 
+  # A write inside a bump's own checkout (<git-dir>/spoolway-bump/<rev>/) is judged by the lock
+  # that checkout carries: the bump retakes the lock there, and the session's checkout keeps the
+  # old one until the pull request lands.
+  case "$path" in
+    */spoolway-bump/*/*)
+      local rest="${path#*/spoolway-bump/}"
+      lock="${path%%/spoolway-bump/*}/spoolway-bump/${rest%%/*}/.spoolway/plugin.lock" ;;
+  esac
+
   evaluate
   [ -n "$drift_lines" ] || return
 
