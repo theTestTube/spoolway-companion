@@ -61,6 +61,19 @@ handover_timeout() {
   done
 }
 
+# run_not_executable <root>: a step's `run: scripts/spoolway/<f>` that the types ship lacks the
+# exec bit. spoolway runs `run:` through the shell, so a 100644 script exits 126 and is read as a
+# failure, not a block. Scripts a consumer writes (checks.sh, handover.sh, extra-*) are not shipped.
+run_not_executable() {
+  local f s
+  for f in "$1"/claude-plugin/spoolway/types/setup/pipelines/*.yml; do
+    for s in $(sed -nE 's/^[[:space:]]*run:[[:space:]]+(scripts\/spoolway\/[^[:space:]]+).*/\1/p' "$f" | sort -u); do
+      [ -e "$1/claude-plugin/spoolway/types/$s" ] || continue
+      [ -x "$1/claude-plugin/spoolway/types/$s" ] || echo "$f: run: $s is not executable"
+    done
+  done
+}
+
 # --- The real tree ---------------------------------------------------------------------------
 
 check "every pipeline ends with collect" '[ -z "$(collect_last "$repo")" ]' "$(collect_last "$repo")"
@@ -68,6 +81,7 @@ check "no shared prompt or template names a base branch" '[ -z "$(base_literals 
 check "no Architecting or Feeding-back prompt carries app-only words" '[ -z "$(app_words "$repo")" ]' "$(app_words "$repo")"
 check "no file writes a closing keyword before an issue" '[ -z "$(closing_keywords "$repo")" ]' "$(closing_keywords "$repo")"
 check "extra-handover's timeout is at least ci's" '[ -z "$(handover_timeout "$repo")" ]' "$(handover_timeout "$repo")"
+check "every run: script the types ship is executable" '[ -z "$(run_not_executable "$repo")" ]' "$(run_not_executable "$repo")"
 
 # --- Mutations: a copy of the types and the tests, one rule broken at a time -------------------
 
@@ -94,6 +108,12 @@ for p in developing developing-sonnet-review; do
   m=$(mutant "short-handover-timeout-$p")
   sed -i '/^  - id: extra-handover$/,/^  - id: handover$/s/^    timeout: .*/    timeout: 40m/' "$(types_of "$m")/pipelines/$p.yml"
   check "mutation: extra-handover below ci in $p fails" '[ -n "$(handover_timeout "$m")" ]'
+done
+
+for s in merge.sh ci.sh; do
+  m=$(mutant "not-executable-$s")
+  chmod -x "$m/claude-plugin/spoolway/types/scripts/spoolway/$s"
+  check "mutation: a non-executable $s fails" '[ -n "$(run_not_executable "$m")" ]'
 done
 
 m=$(mutant base-main)
