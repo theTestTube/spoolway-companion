@@ -59,6 +59,9 @@ base_ref="origin/$base_branch"
 # Targets: "<label>|<directory gh runs in>|<pull request url>", one per pull request to wait on.
 targets=()
 
+# check_target is in lib.sh, shared with the `merge` step: it sets `state`, `detail` and
+# `target_head`. The `ci` step waits on every state but red and conflicting.
+
 if [ -n "${SPOOLWAY_TASK_FILE:-}" ] && [ -f "$SPOOLWAY_TASK_FILE" ] && task_unchanged "$root" "$SPOOLWAY_TASK_FILE"; then
   echo "ci: nothing changed in this repository, so no pull request was opened here; passing at once"
   exit 0
@@ -70,43 +73,6 @@ if [ -z "$url" ]; then
   exit 1
 fi
 targets+=("pull request|$root|$url")
-
-# check_target <label> <dir> <url>: sets `state` to green, red, pending, none, conflicting or
-# stale, and `detail` to the lines naming the checks behind it (stale: the two commits). The
-# verdict reads `mergeable`/`mergeStateStatus` beside the checks: CONFLICTING is its own state,
-# and an UNKNOWN mergeability is pending even when every check is green. stale means the pull
-# request's head is not the commit <dir> is on, so its checks are not those of this work and are
-# not read.
-check_target() {
-  local dir=$2 url=$3 info json head local_head mergeable merge_state
-  local_head=$(git -C "$dir" rev-parse HEAD 2> /dev/null || true)
-  info=$(cd "$dir" && gh pr view "$url" --json headRefOid,mergeable,mergeStateStatus 2> /dev/null || true)
-  head=$(printf '%s' "$info" | jq -r '.headRefOid // empty' 2> /dev/null || true)
-  mergeable=$(printf '%s' "$info" | jq -r '.mergeable // empty' 2> /dev/null || true)
-  merge_state=$(printf '%s' "$info" | jq -r '.mergeStateStatus // empty' 2> /dev/null || true)
-  if [ "$head" != "$local_head" ]; then
-    state=stale detail="  pull request head ${head:-unknown}, worktree ${local_head:-unknown}"
-    return
-  fi
-  if [ "$mergeable" = CONFLICTING ] || [ "$merge_state" = DIRTY ]; then
-    state=conflicting detail=
-    return
-  fi
-  json=$(cd "$dir" && gh pr checks "$url" --json name,bucket,link 2> /dev/null || true)
-  if ! printf '%s' "$json" | jq -e 'type == "array" and length > 0' > /dev/null 2>&1; then
-    state=none detail=
-    return
-  fi
-  detail=$(printf '%s' "$json" | jq -r '.[] | select(.bucket == "fail" or .bucket == "cancel") | "  \(.name) (\(.bucket)): \(.link)"')
-  if [ -n "$detail" ]; then state=red; return; fi
-  detail=$(printf '%s' "$json" | jq -r '.[] | select(.bucket != "pass" and .bucket != "skipping") | "  \(.name) (\(.bucket)): \(.link)"')
-  if [ -n "$detail" ]; then state=pending; return; fi
-  if [ -z "$mergeable" ] || [ "$mergeable" = UNKNOWN ]; then
-    state=pending detail="  mergeability is UNKNOWN; GitHub has not finished computing it"
-    return
-  fi
-  state=green detail=
-}
 
 # conflict_message <dir>: the block message for a CONFLICTING pull request, classified with
 # `git merge-tree` against `$base_ref`. Says to resume at `pin` when only the pages' pin lines
