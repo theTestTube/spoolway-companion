@@ -79,6 +79,11 @@ if [ "$1" = api ]; then
         if [ -f "$k" ]; then jq '.state = "MERGED"' "$k" > "$k.tmp" && mv "$k.tmp" "$k"; fi
         apply '{"merged":true}'
       fi ;;
+    repos/*/issues/*/sub_issues*)
+      rest=${path#repos/}; repo=${rest%%/issues/*}; n=${rest#*/issues/}; n=${n%%/*}
+      k=$STATE/$(key "https://github.com/$repo/issues/$n").subs
+      if [ -f "$STATE/api-fail" ]; then echo "gh: HTTP 502" >&2; exit 1; fi
+      if [ -f "$k" ]; then apply "$(cat "$k")"; else apply '[]'; fi ;;
     *) apply '{}' ;;
   esac
   exit 0
@@ -216,6 +221,9 @@ issue_json() {
     '{state: $s, labels: ($labels | split(",") | map(select(. != "")) | map({name: .})), body: $body}' \
     > "$STATE/$(urlkey "$1").issue"
 }
+
+# issue_subs <url> <count>: the ticket has that many sub-issues, the way a spec has its tickets.
+issue_subs() { jq -n --argjson n "$2" '[range($n) | {number: (. + 100)}]' > "$STATE/$(urlkey "$1").subs"; }
 
 # new_repo <dir>: a checkout on `develop` with a bare origin beside it and one commit.
 new_repo() {
@@ -442,14 +450,14 @@ setup unticked
 git -C "$app" checkout -q -b task/t1
 app_commit "feat: the change"
 make_task merge t1 "ticket: https://github.com/o/app/issues/51"
-issue_json https://github.com/o/app/issues/51 OPEN "spoolway:task" $'Met.\n- [ ] Not proven.'
+issue_json https://github.com/o/app/issues/51 OPEN "spoolway:task" $'## Acceptance criteria\n\n- [x] Met.\n- [ ] Not proven.'
 url=https://github.com/o/app/pull/52
 pr_open "$app" task/t1 "$url"
 pr_json "$url" "$(app_head)"
 pr_checks "$url" '[{"name":"Gates","bucket":"pass","link":"https://ci/52"}]'
 run_merge
 check "an unticked box blocks and names the criterion" \
-  '[ $rc -ne 0 ] && grep -q "unticked criteria" "$REPORTS" && ! grep -q "gh issue close" "$CALLS"' "rc=$rc reports=$(cat "$REPORTS")"
+  '[ $rc -ne 0 ] && grep -q "unticked acceptance criteria" "$REPORTS" && ! grep -q "gh issue close" "$CALLS"' "rc=$rc reports=$(cat "$REPORTS")"
 
 # --- 7. A ticket in another repository is closed by the script --------------------------------
 
@@ -526,6 +534,164 @@ rm -f "$STATE/$(urlkey "$url").fail"
 run_merge
 check "a closed requires issue lets the merge through" \
   '[ $rc -eq 0 ] && grep -q "$url" "$MERGES"' "rc=$rc reports=$(cat "$REPORTS") merges=$(cat "$MERGES")"
+
+# run_merge_with <path-dir> [<env>=<value>...] -- [<argument>...]
+run_merge_env() {
+  local pathdir=$1
+  shift
+  (cd "$app" && env PATH="$pathdir" SPOOLWAY_TASK_FILE="${TASK_FILE:-$task}" SPOOLWAY_TASK=t1 \
+    SPOOLWAY_SCRATCH="$scratch" CI_WAIT_SECONDS=0 CI_POLL_SECONDS=0 ISSUE_WAIT_SECONDS=0 ISSUE_POLL_SECONDS=0 \
+    MERGE_WAIT_SECONDS=0 MERGE_POLL_SECONDS=0 "$@" bash scripts/spoolway/merge.sh ${MERGE_ARGS:-}) > "$work/out" 2> "$work/err"
+  rc=$?
+}
+
+# --- 10b. The tickets are read before anything merges -----------------------------------------
+
+# one_pr_task <name> <ticket frontmatter>...: a task at merge with one green pull request.
+one_pr_task() {
+  local name=$1
+  shift
+  setup "$name"
+  git -C "$app" checkout -q -b task/t1
+  app_commit "feat: the change"
+  make_task merge t1 "$@"
+  prurl=https://github.com/o/app/pull/201
+  pr_open "$app" task/t1 "$prurl"
+  pr_json "$prurl" "$(app_head)"
+  pr_checks "$prurl" '[{"name":"Gates","bucket":"pass","link":"https://ci/201"}]'
+}
+
+one_pr_task unticked-early "ticket: https://github.com/o/app/issues/202"
+issue_json https://github.com/o/app/issues/202 OPEN "spoolway:task" $'## Acceptance criteria\n\n- [ ] Not proven.'
+run_merge
+check "an unticked acceptance box blocks with nothing merged" \
+  '[ $rc -ne 0 ] && [ ! -s "$MERGES" ] && grep -q "unticked acceptance criteria" "$REPORTS"' "rc=$rc merges=$(cat "$MERGES") reports=$(cat "$REPORTS")"
+
+one_pr_task other-heading "ticket: https://github.com/o/app/issues/203"
+issue_json https://github.com/o/app/issues/203 OPEN "spoolway:task" $'## Acceptance criteria\n\n- [x] Met.\n\n## Left for a person\n\n- [ ] Retake the types.'
+run_merge
+check "an unticked box under another heading does not block" \
+  '[ $rc -eq 0 ] && grep -q "$prurl" "$MERGES" && grep -q "issue $close_word https://github.com/o/app/issues/203" "$CALLS"' "rc=$rc $(cat "$work/err") reports=$(cat "$REPORTS")"
+
+one_pr_task sub-heading "ticket: https://github.com/o/app/issues/207"
+issue_json https://github.com/o/app/issues/207 OPEN "spoolway:task" $'## Acceptance criteria\n\n- [x] a\n\n### Part B\n\n- [ ] b'
+run_merge
+check "an unticked box under a subheading of the criteria blocks with nothing merged" \
+  '[ $rc -ne 0 ] && [ ! -s "$MERGES" ] && grep -q "unticked acceptance criteria" "$REPORTS"' "rc=$rc merges=$(cat "$MERGES") reports=$(cat "$REPORTS")"
+
+one_pr_task not-url "ticket: not-a-url"
+run_merge
+check "a ticket that is not an issue URL blocks with nothing merged" \
+  '[ $rc -ne 0 ] && [ ! -s "$MERGES" ] && grep -q "not a full issue URL" "$REPORTS"' "rc=$rc merges=$(cat "$MERGES") reports=$(cat "$REPORTS")"
+
+one_pr_task unreadable "ticket: https://github.com/o/app/issues/204"
+cat > "$work/bin-unreadable-gh" <<'FAKE'
+#!/bin/sh
+case "$1 $2" in "issue view") exit 1 ;; esac
+exec "$WORK_BIN/gh" "$@"
+FAKE
+chmod +x "$work/bin-unreadable-gh"
+mkdir -p "$work/bin-unreadable" && cp "$work/bin/spoolway" "$work/bin-unreadable/" && cp "$work/bin-unreadable-gh" "$work/bin-unreadable/gh"
+run_merge_env "$work/bin-unreadable:$work/bin:$PATH" WORK_BIN="$work/bin"
+check "an unreadable ticket blocks with nothing merged" \
+  '[ $rc -ne 0 ] && [ ! -s "$MERGES" ] && grep -q "could not read the ticket" "$REPORTS"' "rc=$rc merges=$(cat "$MERGES") reports=$(cat "$REPORTS")"
+
+one_pr_task lower-ticket "depends_on: [dep]" "ticket: https://github.com/o/app/issues/205"
+make_task merge dep "ticket: https://github.com/o/app/issues/206"
+issue_json https://github.com/o/app/issues/205 OPEN "" "Met."
+issue_json https://github.com/o/app/issues/206 OPEN "" $'## Acceptance criteria\n\n- [ ] Not proven.'
+run_merge
+check "a lower chain task's unticked ticket blocks before the top pull request merges" \
+  '[ $rc -ne 0 ] && [ ! -s "$MERGES" ] && grep -q "issues/206" "$REPORTS"' "rc=$rc merges=$(cat "$MERGES") reports=$(cat "$REPORTS")"
+
+# --- 10c. A spec is never closed -----------------------------------------------------------------
+
+one_pr_task spec "ticket: https://github.com/o/app/issues/210"
+issue_json https://github.com/o/app/issues/210 OPEN "spoolway:task" "Met."
+issue_subs https://github.com/o/app/issues/210 3
+run_merge
+check "a ticket that has sub-issues stays open and untouched" \
+  '[ $rc -eq 0 ] && grep -q "$prurl" "$MERGES" && ! grep -q "issue comment" "$CALLS" && ! grep -q "issue $close_word" "$CALLS" && grep -q "stays open" "$work/out"' "rc=$rc $(cat "$work/out") $(cat "$CALLS")"
+check "the sub-issues are read the way materializing-tickets links them" \
+  'grep -q "gh api repos/o/app/issues/210/sub_issues" "$CALLS"' "$(cat "$CALLS")"
+
+one_pr_task spec-closed "ticket: https://github.com/o/app/issues/211"
+issue_json https://github.com/o/app/issues/211 CLOSED "spoolway:task" "Met."
+issue_subs https://github.com/o/app/issues/211 2
+run_merge
+check "a spec found closed blocks with nothing merged, and is not reopened" \
+  '[ $rc -ne 0 ] && [ ! -s "$MERGES" ] && grep -q "issues/211" "$REPORTS" && ! grep -q "issue reopen" "$CALLS"' "rc=$rc merges=$(cat "$MERGES") reports=$(cat "$REPORTS")"
+
+one_pr_task spec-unreadable "ticket: https://github.com/o/app/issues/212"
+issue_json https://github.com/o/app/issues/212 OPEN "spoolway:task" "Met."
+: > "$STATE/api-fail"
+run_merge
+check "sub-issues that cannot be read block with nothing merged" \
+  '[ $rc -ne 0 ] && [ ! -s "$MERGES" ] && grep -q "could not read the sub-issues" "$REPORTS" && ! grep -q "issue $close_word" "$CALLS"' "rc=$rc merges=$(cat "$MERGES") reports=$(cat "$REPORTS")"
+
+# --- 10d. Every non-zero exit blocks, but the pin-lines conflict -------------------------------
+
+# A PATH holding the tools the script needs and fakes of spoolway (and gh), with jq or gh left out.
+tools_bin() {
+  local dir=$1 t
+  shift
+  rm -rf "$dir"; mkdir -p "$dir"
+  for t in bash git sed awk grep tr cat dirname basename mktemp sort head tail cut wc env rm mkdir date sleep readlink uname id ls diff expr tee true false printf mv cp find xargs; do
+    command -v "$t" > /dev/null && ln -sf "$(command -v "$t")" "$dir/$t"
+  done
+  cp "$work/bin/spoolway" "$dir/"
+  for t in "$@"; do
+    if [ "$t" = jq ]; then ln -sf "$(command -v jq)" "$dir/jq"; else cp "$work/bin/$t" "$dir/$t"; fi
+  done
+}
+
+one_pr_task exit-nogh "ticket: https://github.com/o/app/issues/220"
+tools_bin "$work/bin-nogh" jq
+run_merge_env "$work/bin-nogh"
+check "a missing gh blocks before it exits" \
+  '[ $rc -ne 0 ] && grep -q "ENVIRONMENT: gh is not on PATH" "$work/err" && grep -q "exit status" "$REPORTS"' "rc=$rc reports=$(cat "$REPORTS") err=$(cat "$work/err")"
+
+tools_bin "$work/bin-nojq" gh
+: > "$REPORTS"
+run_merge_env "$work/bin-nojq"
+check "a missing jq blocks before it exits" \
+  '[ $rc -ne 0 ] && grep -q "ENVIRONMENT: jq is not on PATH" "$work/err" && grep -q "exit status" "$REPORTS"' "rc=$rc reports=$(cat "$REPORTS") err=$(cat "$work/err")"
+
+tools_bin "$work/bin-all" gh jq
+: > "$REPORTS"
+TASK_FILE="$work/nowhere.md" run_merge_env "$work/bin-all"
+check "a missing task file blocks before it exits" \
+  '[ $rc -ne 0 ] && grep -q "exit status" "$REPORTS"' "rc=$rc reports=$(cat "$REPORTS") err=$(cat "$work/err")"
+
+: > "$REPORTS"
+MERGE_ARGS=--help run_merge_env "$work/bin-all"
+check "an argument handed to the step (exit 64) blocks before it exits" \
+  '[ $rc -eq 64 ] && grep -q "exit status 64" "$REPORTS"' "rc=$rc reports=$(cat "$REPORTS") err=$(cat "$work/err")"
+
+: > "$REPORTS"
+run_merge_env "$work/bin-all" CI_WAIT_SECONDS=soon
+check "a bad number of seconds (exit 64) blocks before it exits" \
+  '[ $rc -eq 64 ] && grep -q "exit status 64" "$REPORTS"' "rc=$rc reports=$(cat "$REPORTS") err=$(cat "$work/err")"
+
+# A set -e abort: a gh that answers the ticket read with something that is not JSON.
+one_pr_task exit-garbage "ticket: https://github.com/o/app/issues/221"
+mkdir -p "$work/bin-garbage" && cp "$work/bin/spoolway" "$work/bin-garbage/"
+cat > "$work/bin-garbage/gh" <<'FAKE'
+#!/bin/sh
+case "$1 $2" in "issue view") echo "<html>bad gateway</html>"; exit 0 ;; esac
+exec "$WORK_BIN/gh" "$@"
+FAKE
+chmod +x "$work/bin-garbage/gh"
+run_merge_env "$work/bin-garbage:$work/bin:$PATH" WORK_BIN="$work/bin"
+check "a set -e abort in the middle blocks before it exits, with nothing merged" \
+  '[ $rc -ne 0 ] && [ ! -s "$MERGES" ] && grep -q "exit status" "$REPORTS"' "rc=$rc merges=$(cat "$MERGES") reports=$(cat "$REPORTS") err=$(cat "$work/err")"
+
+# A by-hand run on a task that is not at merge: refused, nothing reported.
+one_pr_task by-hand "ticket: https://github.com/o/app/issues/222"
+make_task implement t1 "ticket: https://github.com/o/app/issues/222"
+run_merge
+check "a task that is not on merge is refused and reports nothing" \
+  '[ $rc -eq 64 ] && [ ! -s "$REPORTS" ] && ! grep -q "report" "$CALLS"' "rc=$rc reports=$(cat "$REPORTS") calls=$(cat "$CALLS")"
 
 # --- 11. The merged labels equal the workflow's list ------------------------------------------
 
