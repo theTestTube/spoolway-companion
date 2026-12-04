@@ -14,9 +14,21 @@
 #                            disclaimer on a public issue, labels and no comment on a `relayed`
 #                            issue, `ready-for-human` and no reply on a case needing judgment.
 #                            Writes `participants.applied.tsv`.
-#   feeding-back.sh counts   the `counts` command step. Posts one comment on the digest with how
-#                            many inputs were received, routed, merged into an existing issue and
-#                            dropped, and the open pull requests `intake` listed, once per run.
+#   feeding-back.sh counts   the `counts` command step. First the closing safety net: it closes,
+#                            as completed, every open `run-report` issue cited in at least one
+#                            `Origin` list all of whose citing issues are closed. Then posts one
+#                            comment on the digest with how many inputs were received, routed,
+#                            merged into an existing issue and dropped, the run reports closed, and
+#                            the open pull requests `intake` listed, once per run.
+#   feeding-back.sh select   the `select` command step of the `feeding-back-urgent` pipeline, the
+#                            daily out-of-cycle batch. Selects the open `run-report` issues labelled
+#                            `P1-high` or `bug` that no `Origin` list cites, and the open weekly
+#                            digest the batch comments on, into `urgent.reports` and
+#                            `urgent.digest`. Exit 0 selected something; 1 nothing to run (the
+#                            pipeline routes that to its end); 2 the tracker refused.
+#   feeding-back.sh notify   the `notify` command step of the same pipeline, after `route`. Posts
+#                            one comment on that open digest, once per run: what the batch did with
+#                            the selected reports and, as "needs a person", the ones it did not route.
 #   feeding-back.sh rotate   the `rotate` command step, after `counts`. Opens the next week's
 #                            digest and closes the processed one (the issue named by `ticket:`),
 #                            so each project has exactly one digest open and no lane opens or
@@ -47,6 +59,12 @@
 # opens or the comment it writes, so the report is never left only in scratch; the script refuses
 # the mark when the step found nothing architectural.
 #
+# A group marked `drop` whose sources include an open `run-report` issue closes that report as not
+# planned, with the reason, the batch's digest and the queue-state labels removed (`run-report` stays).
+# The weekly `counts` step and this script's `apply` are the only closers: a lane closes and labels
+# nothing. A close the tracker refuses is a note, not a stop. `route.applied.tsv` holds one line per
+# applied block: key, decision, inputs, result and the block's sources.
+#
 # Every routed issue carries `needs-triage`, its class, its priority and `mvp` where it applies,
 # and cites its sources. The labels are a proposal: this script creates no label, and a label the
 # repository lacks is the tracker's refusal. A merge needs an open issue. The task's own work
@@ -74,6 +92,8 @@
 # will not carry out; 65 the counts do not add up.
 #
 # FEEDING_BACK_TODAY (a date, for tests) stands in for today when `rotate` titles the next digest.
+# FEEDING_BACK_SEARCH_PAUSE (seconds, default 2) spaces the searches that find the issues citing a
+# run report, so a batch over many reports stays under the tracker's search rate limit.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -83,7 +103,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 NEEDS_TRIAGE=needs-triage
 MVP=mvp
 sub=${1:-}
-case "$sub" in apply | reply | counts | rotate) ;; *) echo "usage: feeding-back.sh apply | reply | counts | rotate" >&2; exit 64 ;; esac
+case "$sub" in apply | reply | counts | rotate | select | notify) ;; *) echo "usage: feeding-back.sh apply | reply | counts | rotate | select | notify" >&2; exit 64 ;; esac
 [ $# -eq 1 ] || { echo "usage: feeding-back.sh $sub" >&2; exit 64; }
 
 task_file=${SPOOLWAY_TASK_FILE:-}
@@ -103,6 +123,10 @@ people_applied=$scratch/participants.applied.tsv
 arch=$scratch/architecture.md
 pulls=$scratch/pulls.md
 applied=$scratch/route.applied.tsv
+closed=$scratch/closed.tsv
+notes=$scratch/closing.notes
+urgent_reports=$scratch/urgent.reports
+urgent_digest=$scratch/urgent.digest
 err=$scratch/feeding-back.err
 mkdir -p "$scratch"
 
@@ -113,6 +137,17 @@ if ! issue_url "$digest"; then
 fi
 digest_repo=$(issue_repo "$digest")
 digest_number=${digest##*/}
+# An urgent run comments on the open weekly digest `select` found, not on the issue the routine's
+# `ticket:` names, which only says which repository holds the digests.
+if [ "$sub" != select ] && [ -s "$urgent_digest" ]; then
+  digest=$(head -1 "$urgent_digest")
+  if ! issue_url "$digest"; then
+    echo "feeding-back: urgent.digest is not the URL of an issue: $digest" >&2
+    exit 64
+  fi
+  digest_repo=$(issue_repo "$digest")
+  digest_number=${digest##*/}
+fi
 
 # refuse_closing <text>: a routed issue or comment never carries a closing reference, which a
 # merge would act on; it names an issue as `part of`.
@@ -121,6 +156,159 @@ refuse_closing() {
     echo "feeding-back: the text carries a closing reference before an issue; write \`part of\` instead" >&2
     exit 64
   fi
+}
+
+# note <text>: a failed close or an unreadable list is a note on the counts comment, never a stop.
+note() {
+  printf '%s\n' "$1" >> "$notes"
+  echo "feeding-back: note: $1" >&2
+}
+
+# err_line: the first line the tracker last said, for a note.
+err_line() { head -1 "$err" 2> /dev/null | cut -c1-200 || true; }
+
+# CLOSE_LABELS: the queue-state labels a run report loses when it closes. `run-report` stays. The
+# same list as `close_labels` of merge.sh and the closing workflow: keep the three equal.
+close_labels=(spoolway:in-progress spoolway:review needs-triage needs-info ready-for-agent ready-for-human)
+URGENT_LABELS=(P1-high bug)
+
+# close_report <url> <completed | "not planned"> <comment> <labels, comma separated>: comments,
+# closes and removes the queue-state labels the report carries. Fails, with `err` holding why,
+# only when the close itself was refused; a label that stays is a note.
+close_report() {
+  local url=$1 reason=$2 text=$3 has=$4 l
+  gh issue close "$url" --reason "$reason" --comment "$text" < /dev/null > /dev/null 2> "$err" || return 1
+  for l in "${close_labels[@]}"; do
+    case ",$has," in *",$l,"*) ;; *) continue ;; esac
+    if ! gh issue edit "$url" --remove-label "$l" < /dev/null > /dev/null 2> "$err"; then
+      note "$url is closed but kept the label $l: $(err_line)"
+    fi
+  done
+}
+
+# report_repo: the repository the run reports live in, or a note and failure.
+report_repo() {
+  local repo
+  if ! repo=$(run_report_repo 2> "$err") || [ -z "$repo" ]; then
+    echo "feeding-back: $(err_line)" >&2
+    return 1
+  fi
+  echo "$repo"
+}
+
+# open_reports <owner/repo>: one line per open `run-report` issue: its URL, a tab and its labels,
+# comma separated.
+open_reports() {
+  gh issue list --repo "$1" --state open --label run-report --limit 1000 --json url,labels \
+    --jq '.[] | [.url, ([.labels[].name] | join(","))] | @tsv' < /dev/null 2> "$err"
+}
+
+# origin_citers <report-url>: one line per issue that cites the report in an `Origin` list, its
+# state, a tab and its URL. A citation is a line `- <report-url>` and nothing else in the issue's
+# body or in any of its comments, so a URL with `#issuecomment-` never counts. The report's
+# cross-referenced timeline events only propose candidates; each is read and its lines
+# checked. Fails when the timeline or a read fails, so the caller never takes an unread issue for an uncited one.
+origin_citers() {
+  local r=$1 cands c json path
+  path=${r#https://github.com/}
+  if ! cands=$(gh api "repos/$path/timeline" --paginate \
+    --jq '.[] | select(.event == "cross-referenced") | .source.issue.html_url // empty' < /dev/null 2> "$err"); then
+    return 1
+  fi
+  cands=$(printf '%s\n' "$cands" | sort -u)
+  json=$scratch/origin.json
+  while IFS= read -r c; do
+    [ -n "$c" ] && [ "$c" != "$r" ] || continue
+    printf '%s\n' "$c" | grep -Eq '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[0-9]+$' || continue
+    gh issue view "$c" --json state,body,comments < /dev/null > "$json" 2> "$err" || return 1
+    if jq -r '[.body // ""] + [.comments[]?.body // ""] | .[]' "$json" | tr -d '\r' | sed -E 's/[[:space:]]+$//' | grep -qxF -- "- $r"; then
+      printf '%s\t%s\n' "$(jq -r .state "$json")" "$c"
+    fi
+  done <<< "$cands"
+  rm -f "$json"
+}
+
+# search_pause: spaces two searches.
+search_pause() { sleep "${FEEDING_BACK_SEARCH_PAUSE:-2}"; }
+
+# safety_net: closes every open run report cited in at least one Origin list all of whose citing
+# issues are closed. Writes `closed.tsv` (kind, URL) and `closing.notes`; fails nothing.
+safety_net() {
+  local repo list url labels citers targets text first=yes
+  touch "$notes"
+  if ! repo=$(report_repo); then note "the closing safety net did not run: the run reports' repository is unknown"; return 0; fi
+  if ! list=$(open_reports "$repo"); then note "the closing safety net did not run: $repo's run reports could not be listed: $(err_line)"; return 0; fi
+  touch "$closed"
+  while IFS=$'\t' read -r url labels; do
+    [ -n "$url" ] || continue
+    cut -f2 "$closed" | grep -qxF -- "$url" && continue
+    [ "$first" = yes ] || search_pause
+    first=no
+    if ! citers=$(origin_citers "$url"); then
+      note "$url was not checked: the issues citing it could not be read: $(err_line)"
+      continue
+    fi
+    [ -n "$citers" ] || continue
+    if printf '%s\n' "$citers" | cut -f1 | grep -qvx CLOSED; then continue; fi
+    targets=$(printf '%s\n' "$citers" | cut -f2 | sed 's/^/- /')
+    text=$(printf 'Every issue that cites this run report in an Origin list is closed, so the weekly Feeding-back batch `%s` closes it. Targets:\n\n%s\n\nBatch digest: %s' "$run" "$targets" "$digest")
+    refuse_closing "$text"
+    if close_report "$url" completed "$text" "$labels"; then
+      printf 'safety-net\t%s\n' "$url" >> "$closed"
+      echo "feeding-back: closed $url, every target is closed"
+    else
+      note "$url was not closed: $(err_line)"
+    fi
+  done <<< "$list"
+}
+
+# close_dropped <sources, comma separated> <reason>: closes, as not planned and with the reason, each
+# source that is an open `run-report` issue (a comment URL never is).
+close_dropped() {
+  local u state labels text
+  IFS=, read -ra drop_urls <<< "$1"
+  for u in "${drop_urls[@]}"; do
+    u=$(printf '%s' "$u" | tr -d ' ')
+    printf '%s\n' "$u" | grep -Eq '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[0-9]+$' || continue
+    if ! read -r state labels < <(gh issue view "$u" --json state,labels --jq '[.state, ([.labels[].name] | join(","))] | @tsv' < /dev/null 2> "$err"); then
+      note "$u was not closed as dropped: it could not be read: $(err_line)"
+      continue
+    fi
+    [ "$state" = OPEN ] || continue
+    case ",$labels," in *,run-report,*) ;; *) continue ;; esac
+    text=$(printf 'The Feeding-back batch `%s` dropped this run report and closes it as not planned.\n\nReason: %s\n\nBatch digest: %s' "$run" "$2" "$digest")
+    refuse_closing "$text"
+    if close_report "$u" "not planned" "$text" "$labels"; then
+      printf 'dropped\t%s\n' "$u" >> "$closed"
+      echo "feeding-back: closed $u as dropped"
+    else
+      note "$u was not closed as dropped: $(err_line)"
+    fi
+  done
+}
+
+# post_once <body file> <marker> <posted file> <what>: posts the body as one comment on the digest
+# unless a comment carrying the marker is there; sets `posted_url`. Exits 2 when the tracker refuses.
+post_once() {
+  local bodyf=$1 mark=$2 postedf=$3 what=$4 found
+  if ! found=$(gh api "repos/$digest_repo/issues/$digest_number/comments" --paginate \
+    --jq ".[] | select(.body | contains(\"$mark\")) | .html_url" 2> "$err"); then
+    echo "REFUSED: could not read the comments of $digest: $(cat "$err")" >&2
+    exit 2
+  fi
+  found=$(printf '%s\n' "$found" | grep -E '^https://github\.com/' | head -1 || true)
+  if [ -n "$found" ]; then
+    echo "$found" > "$postedf"
+    echo "feeding-back: $what already posted for run $run: $found"
+    posted_url=
+    return 1
+  fi
+  if ! posted_url=$(gh issue comment "$digest" --body-file "$bodyf" 2> "$err"); then
+    echo "REFUSED: $digest did not take the $what: $(cat "$err")" >&2
+    exit 2
+  fi
+  posted_url=$(printf '%s\n' "$posted_url" | grep -Eo 'https://github\.com/[^[:space:]]+' | tail -1 || true)
+  echo "${posted_url:-$digest}" > "$postedf"
 }
 
 # arch_section <title>: the "Architecture review" paragraph of a group marked `architecture: yes`,
@@ -215,7 +403,9 @@ if [ "$sub" = apply ]; then
     case "$decision" in
       drop)
         [ -n "$reason" ] || { echo "feeding-back: a dropped group names no reason: $title" >&2; exit 64; }
+        refuse_closing "$reason"
         result=-
+        close_dropped "$sources" "$reason"
         ;;
       route | merge)
         [ -n "$sources" ] || { echo "feeding-back: $decision needs sources to cite: $title" >&2; exit 64; }
@@ -293,7 +483,7 @@ if [ "$sub" = apply ]; then
         exit 64
         ;;
     esac
-    printf '%s\t%s\t%s\t%s\n' "$key" "$decision" "$inputs" "$result" >> "$applied"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$key" "$decision" "$inputs" "$result" "$(printf '%s' "$sources" | tr -d ' ')" >> "$applied"
     echo "feeding-back: $decision ($inputs): $title${result:+ $result}"
   done <<< "$blocks"
   exit 0
@@ -461,6 +651,109 @@ if [ "$sub" = rotate ]; then
   exit 0
 fi
 
+if [ "$sub" = select ]; then
+  rm -f "$urgent_reports" "$urgent_digest"
+  repo=$(report_repo) || { echo "REFUSED: the run reports' repository is unknown" >&2; exit 2; }
+  if ! list=$(open_reports "$repo"); then
+    echo "REFUSED: could not list the run reports of $repo: $(err_line)" >&2
+    exit 2
+  fi
+  selected=
+  first=yes
+  while IFS=$'\t' read -r url labels; do
+    [ -n "$url" ] || continue
+    urgent=no
+    for l in "${URGENT_LABELS[@]}"; do
+      case ",$labels," in *",$l,"*) urgent=yes ;; esac
+    done
+    [ "$urgent" = yes ] || continue
+    [ "$first" = yes ] || search_pause
+    first=no
+    if ! citers=$(origin_citers "$url"); then
+      echo "feeding-back: $url was left out: the issues citing it could not be read: $(err_line); tomorrow retries" >&2
+      continue
+    fi
+    [ -z "$citers" ] || continue
+    selected="$selected$url"$'\n'
+  done <<< "$list"
+  if [ -z "$selected" ]; then
+    echo "feeding-back: no open run report labelled ${URGENT_LABELS[*]} is cited by no Origin list; nothing to run"
+    exit 1
+  fi
+  if ! open=$(gh issue list --repo "$digest_repo" --state open --limit 100 --search "weekly digest in:title sort:created-desc" --json url,title \
+    --jq '.[] | select(.title | ascii_downcase | startswith("weekly digest")) | .url' < /dev/null 2> "$err"); then
+    echo "REFUSED: could not read $digest_repo to find the open weekly digest: $(err_line)" >&2
+    exit 2
+  fi
+  open=$(printf '%s\n' "$open" | grep -E '^https://github\.com/' | head -1 || true)
+  if [ -z "$open" ]; then
+    echo "REFUSED: no weekly digest is open in $digest_repo to comment on; a person opens one, and tomorrow retries" >&2
+    exit 2
+  fi
+  printf '%s' "$selected" > "$urgent_reports"
+  printf '%s\n' "$open" > "$urgent_digest"
+  echo "feeding-back: selected $(grep -c . "$urgent_reports") urgent run report(s) for the digest $open"
+  exit 0
+fi
+
+if [ "$sub" = notify ]; then
+  posted=$scratch/feeding-back-urgent.$run.url
+  marker="<!-- spoolway-feeding-back-urgent: $run -->"
+  if [ -s "$posted" ]; then
+    echo "feeding-back: the urgent comment is already posted for run $run: $(cat "$posted")"
+    exit 0
+  fi
+  if [ ! -s "$urgent_reports" ] || [ ! -s "$urgent_digest" ]; then
+    echo "feeding-back: no urgent.reports or urgent.digest; nothing to report"
+    exit 0
+  fi
+  routed=0 merged=0 dropped=0
+  : > "$scratch/urgent.routed"
+  if [ -s "$applied" ]; then
+    routed=$(awk -F'\t' '$2 == "route" { n += $3 } END { print n + 0 }' "$applied")
+    merged=$(awk -F'\t' '$2 == "merge" { n += $3 } END { print n + 0 }' "$applied")
+    dropped=$(awk -F'\t' '$2 == "drop" { n += $3 } END { print n + 0 }' "$applied")
+    awk -F'\t' '{ n = split($5, a, ","); for (i = 1; i <= n; i++) print a[i] }' "$applied" | sort -u > "$scratch/urgent.routed"
+  fi
+  selected=$(grep -c . "$urgent_reports")
+  unrouted=
+  while IFS= read -r u; do
+    [ -n "$u" ] || continue
+    grep -qxF -- "$u" "$scratch/urgent.routed" || unrouted="$unrouted- Not routed: $u"$'\n'
+  done < "$urgent_reports"
+  body=$scratch/feeding-back-urgent.body.md
+  {
+    echo "## Urgent run reports \`$run\`"
+    echo
+    echo "- Selected: $selected"
+    echo "- Routed: $routed"
+    echo "- Merged into an existing issue: $merged"
+    echo "- Dropped: $dropped"
+    echo
+    if [ -s "$applied" ]; then
+      awk -F'\t' '$2 == "route" && $4 != "-" { print "- Routed: " $4 }' "$applied"
+    fi
+    if [ -s "$closed" ]; then
+      awk -F'\t' '$1 == "dropped" { print "- Closed as not planned, dropped by the batch: " $2 }' "$closed"
+    fi
+    if [ -n "$unrouted" ]; then
+      echo
+      echo "Needs a person: the batch did not route these run reports, whether its route step was refused or left them. The next daily batch selects them again while no Origin list cites them."
+      echo
+      printf '%s' "$unrouted"
+    fi
+    if [ -s "$notes" ]; then
+      echo
+      sed 's/^/- Note: /' "$notes"
+    fi
+    echo "$marker"
+  } > "$body"
+  refuse_participant_text "$body"
+  post_once "$body" "$marker" "$posted" "urgent comment" || exit 0
+  echo "feeding-back: reported $selected selected, $routed routed, $merged merged, $dropped dropped${unrouted:+, some not routed} on ${posted_url:-$digest}"
+  exit 0
+fi
+
 # counts
 posted=$scratch/feeding-back.$run.url
 marker="<!-- spoolway-feeding-back: $run -->"
@@ -468,6 +761,8 @@ if [ -s "$posted" ]; then
   echo "feeding-back: counts already posted for run $run: $(cat "$posted")"
   exit 0
 fi
+
+safety_net
 
 routed=0 merged=0 dropped=0
 if [ -s "$applied" ]; then
@@ -502,6 +797,12 @@ body=$scratch/feeding-back.body.md
   if [ -s "$applied" ]; then
     awk -F'\t' '$2 == "route" && $4 != "-" { print "- Routed: " $4 }' "$applied"
   fi
+  if [ -s "$closed" ]; then
+    awk -F'\t' '$1 == "safety-net" { print "- Closed as completed, all its targets done: " $2 } $1 == "dropped" { print "- Closed as not planned, dropped by the batch: " $2 }' "$closed"
+  fi
+  if [ -s "$notes" ]; then
+    sed 's/^/- Note: /' "$notes"
+  fi
   if [ -s "$scratch/merged-since-last.md" ]; then
     echo
     echo "Routed by the last batch and merged since:"
@@ -516,22 +817,6 @@ body=$scratch/feeding-back.body.md
   echo "$marker"
 } > "$body"
 
-if ! existing=$(gh api "repos/$digest_repo/issues/$digest_number/comments" --paginate \
-  --jq ".[] | select(.body | contains(\"$marker\")) | .html_url" 2> "$err"); then
-  echo "REFUSED: could not read the comments of $digest: $(cat "$err")" >&2
-  exit 2
-fi
 refuse_participant_text "$body" "$scratch/merged-since-last.md" "$pulls"
-existing=$(printf '%s\n' "$existing" | grep -E '^https://github\.com/' | head -1 || true)
-if [ -n "$existing" ]; then
-  echo "$existing" > "$posted"
-  echo "feeding-back: counts already posted for run $run: $existing"
-  exit 0
-fi
-if ! url=$(gh issue comment "$digest" --body-file "$body" 2> "$err"); then
-  echo "REFUSED: $digest did not take the counts: $(cat "$err")" >&2
-  exit 2
-fi
-url=$(printf '%s\n' "$url" | grep -Eo 'https://github\.com/[^[:space:]]+' | tail -1 || true)
-echo "${url:-$digest}" > "$posted"
-echo "feeding-back: counted $received received, $routed routed, $merged merged, $dropped dropped on ${url:-$digest}"
+post_once "$body" "$marker" "$posted" counts || exit 0
+echo "feeding-back: counted $received received, $routed routed, $merged merged, $dropped dropped on ${posted_url:-$digest}"

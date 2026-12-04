@@ -88,7 +88,9 @@ runs observed, with its evidence.
        - evidence: <a file and line, a command with its output, or an issue link>
        - summary: <what to build and the decision it rests on, one paragraph>
 
-   `received:` equals the sum of the groups' `inputs:`. The batch counts on it. `pipelines:` breaks
+   A group holding a run report labelled `P1-high` proposes `P1-high` or higher: `route` carries
+   the most urgent report's priority to the issue it opens. `received:` equals the sum of the
+   groups' `inputs:`. The batch counts on it. `pipelines:` breaks
    the group down by variant: a finding's variant is its `Variant:` line, a run report's is the
    name and version of its `Pipeline:` line, and one entry per variant carries how many inputs name
    it, followed by `unknown (<n>)` for the inputs that name none: an older finding with no
