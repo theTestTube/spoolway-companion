@@ -1,6 +1,6 @@
 # Written by /spoolway-companion:spoolway-types from the spoolway-companion plugin at the revision below; do not edit by hand.
 plugin spoolway-companion
-revision 6c3f1c34769eba52533a8e9e06258db8cd395b0c
+revision 0539bddd3afa01daec9199e0fab58626a0d9afa4
 100644 8059717c15a6c73d5443c5cd89284d26d55579f6f63df8f4240c7e4349b16754	.spoolway/pipelines/developing-pi.yml
 100644 d320e76c51c4abbc731da34e532cacd398dc644498df5ce34ff1004aa2a2a164	.spoolway/pipelines/developing-sonnet-review.yml
 100644 bff4f26ae4b760fd959836954665245c1ba1160e018554d755877b1c69d6c5c8	.spoolway/pipelines/developing.yml
