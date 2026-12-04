@@ -13,12 +13,15 @@
 #     through `check_target`'s verdict in lib.sh: `green`, open, not a draft, on the head the
 #     worktree is on;
 #   - every `requires:` of every chain task is resolved: a pull request URL is merged, an issue URL
-#     is closed. Every value is a full URL; any other value blocks.
+#     is closed. Every value is a full URL; any other value blocks;
+#   - every chain task's `ticket:` is read live: a value that is not a full issue URL, an unreadable
+#     ticket, a ticket that must stay open and is closed, and an unticked box under the ticket's
+#     `## Acceptance criteria` heading (a box under any other heading is not a criterion) block.
 #
 # Only `pending` waits inside the step, up to CI_WAIT_SECONDS (default 2100, 35 minutes); `stale`
 # counts as pending. A red check, a conflict beyond the pages' pin lines, a closed pull request, a
-# draft, a pull request reporting no check at all, or an unmet `requires:` blocks through the
-# `refuse` pattern (`spoolway report --block -m`, then a non-zero exit).
+# draft, a pull request reporting no check at all, an unmet `requires:` or a bad ticket blocks
+# through the `refuse` pattern (`spoolway report --block -m`, then a non-zero exit).
 #
 # One conflict is not a block: a conflict on the task's own pull request that touches the pages'
 # `verified_commit:`/`verified:` lines alone exits non-zero without reporting, so the step's
@@ -34,14 +37,54 @@
 # merged pull request, `completed`, and the same queue-state labels removed. Only when the issue
 # lives in the project's own repository does it wait up to 2 minutes for the workflow first. A
 # ticket that must stay open (a map, a spec, `ready-for-human`, `close_on_merge: false`) is never
-# touched; found closed, it blocks and is not reopened. No `on_fail` but `repin`: every other
-# failure blocks.
+# touched; found closed, it blocks and is not reopened. A spec is an issue that has sub-issues,
+# read live from GitHub, the way `materializing-tickets` links a ticket under its spec.
+#
+# `on_fail: repin` is for the pin-lines conflict alone. Every other non-zero exit blocks: an exit
+# that has not reported a block (an ENVIRONMENT exit, `exit 64`, a `set -e` abort on a `gh` outage)
+# reports one from an EXIT trap before the process ends. A task that is not on `merge` reports
+# nothing: `own_step` refuses it before anything is done.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 # shellcheck source=lib.sh
 . "$here/lib.sh"
+
+# --- Every exit but one blocks -------------------------------------------------------------------
+
+task_id=${SPOOLWAY_TASK:-}
+reported=       # set once a block has been reported
+expected_exit=  # set before the one non-zero exit that is not a block: the pin-lines conflict
+
+# report_block <message>: the refusal of handover.sh's pattern. A command step that blocks reports
+# it, and its non-zero exit is not routed on `on_fail`: spoolway records the block first and the
+# task is already on `blocked` when the process ends. tests/spoolway-merge.test.sh proves the
+# order against a real dispatcher.
+report_block() {
+  reported=1
+  if command -v spoolway > /dev/null; then
+    spoolway report --block ${task_id:+"$task_id"} -m "$1" > /dev/null 2>&1 || true
+  fi
+}
+
+# The step carries `on_fail: repin`, which only the pin-lines conflict may reach. Every other
+# non-zero exit that has not reported a block yet (an ENVIRONMENT exit, `exit 64`, a `set -e` abort
+# on a `gh` outage) reports one here, before the process ends. A task that is not on `merge` (a
+# by-hand run that `own_step` refused) is left alone: nothing was done and nothing is reported.
+block_on_exit() {
+  local rc=$? stage
+  trap - EXIT
+  [ "$rc" -ne 0 ] || return 0
+  [ -z "$reported" ] || return 0
+  [ -z "$expected_exit" ] || return 0
+  if [ -n "${SPOOLWAY_TASK_FILE:-}" ] && [ -f "$SPOOLWAY_TASK_FILE" ]; then
+    stage=$(frontmatter_value "$SPOOLWAY_TASK_FILE" stage 2> /dev/null || true)
+    [ "$stage" = merge ] || return 0
+  fi
+  report_block "merge: the step stopped with exit status $rc before it finished, and only the pages' pin-lines conflict may route to \`repin\`. Read the step's log for the line that says why"
+}
+trap block_on_exit EXIT
 
 no_arguments merge "$@"
 own_step merge
@@ -63,7 +106,7 @@ if [ -z "$task_file" ] || [ ! -f "$task_file" ]; then
   echo "ENVIRONMENT: merge: SPOOLWAY_TASK_FILE names no task file" >&2
   exit 1
 fi
-task_id=${SPOOLWAY_TASK:-$(frontmatter_value "$task_file" id)}
+task_id=${task_id:-$(frontmatter_value "$task_file" id)}
 
 wait_seconds=${CI_WAIT_SECONDS:-2100}
 poll_seconds=${CI_POLL_SECONDS:-30}
@@ -81,16 +124,6 @@ cd "$root"
 # (claude-plugin/templates/github/workflows/spoolway-issues.yml); tests/spoolway-merge.test.sh fails
 # when the two differ.
 close_labels=(spoolway:in-progress spoolway:review needs-triage needs-info ready-for-agent ready-for-human)
-
-# report_block <message>: the refusal of handover.sh's pattern. A command step that blocks reports
-# it, and its non-zero exit is not routed on `on_fail`: spoolway records the block first and the
-# task is already on `blocked` when the process ends. tests/spoolway-merge.test.sh proves the
-# order against a real dispatcher.
-report_block() {
-  if command -v spoolway > /dev/null; then
-    spoolway report --block ${task_id:+"$task_id"} -m "$1" > /dev/null 2>&1 || true
-  fi
-}
 
 # refuse <message>: block the task through that pattern and exit non-zero. The message is one line:
 # newlines become spaces, since `spoolway report -m` records a line.
@@ -261,6 +294,96 @@ for file in "${chain_files[@]}"; do
   fi
 done
 
+# --- The tickets: read before anything merges, closed after ------------------------------------
+
+issue_number() { printf '%s\n' "$1" | sed -E 's#^https://github\.com/[^/]+/[^/]+/issues/([0-9]+)$#\1#'; }
+
+# closing_pr <ticket>: the pull request among all of them whose closing references hold the ticket,
+# as its URL, or nothing.
+closing_pr() {
+  local ticket=$1 url want refs
+  want="$(issue_repo "$ticket")#$(issue_number "$ticket")"
+  for url in "${all_prs[@]}"; do
+    [ -n "$url" ] || continue
+    refs=$(gh pr view "$url" --json closingIssuesReferences \
+      --jq '.closingIssuesReferences[]? | if (.repository.nameWithOwner // "") == "" then "#\(.number)" else "\(.repository.nameWithOwner)#\(.number)" end' 2> /dev/null || true)
+    if printf '%s\n' "$refs" | grep -qxF "$want" || printf '%s\n' "$refs" | grep -qxF "#$(issue_number "$ticket")"; then
+      echo "$url"; return
+    fi
+  done
+}
+
+project_repo=$(cd "$root" && gh repo view --json nameWithOwner --jq '.nameWithOwner // empty' 2> /dev/null || true)
+
+# acceptance_unticked <body>: the unticked boxes under the body's `## Acceptance criteria` heading,
+# each as `  <line>: <text>`, joined by `; `. A box under any other heading is not a criterion.
+acceptance_unticked() {
+  printf '%s\n' "$1" | awk '
+    /^[ \t]*#+[ \t]/ {
+      line = $0; sub(/^[ \t]*/, "", line); match(line, /^#+/); lvl = RLENGTH
+      h = tolower(line); gsub(/^#+[ \t]+|[ \t]+$/, "", h)
+      if (h == "acceptance criteria") { in_ac = 1; ac_lvl = lvl } else if (in_ac && lvl <= ac_lvl) { in_ac = 0 }
+      next
+    }
+    in_ac && /^[ \t]*[-*] \[ \]/ { print "  " NR ": " $0 }
+  ' | tr '\n' ';'
+}
+
+# ticket_read <task-file>: reads the task's `ticket:` live. Succeeds with `ticket`, `ticket_task`,
+# `issue_state`, `issue_labels`, `issue_body` and `must_stay` set (1 when the ticket is never
+# closed here: `close_on_merge: false`, a map, `ready-for-human`, or a spec, an issue that has
+# sub-issues, which `materializing-tickets` links under it); `ticket` is empty when the task names
+# none. It is called plain, never as an `if` or `||` condition, so that `set -e` still aborts it. A value that is no issue URL, an unreadable ticket and an unreadable sub-issue
+# list block.
+ticket_read() {
+  local file=$1 info subs repo
+  ticket_task=$(frontmatter_value "$file" id)
+  ticket=$(frontmatter_value "$file" ticket)
+  [ -n "$ticket" ] || return 0
+  if ! issue_url "$ticket"; then
+    refuse "the task \`$ticket_task\` names its ticket as \`$ticket\`, which is not a full issue URL; nothing can be closed"
+  fi
+  if ! info=$(gh issue view "$ticket" --json state,labels,body 2> /dev/null); then
+    refuse "could not read the ticket $ticket of the task \`$ticket_task\`"
+  fi
+  issue_state=$(printf '%s' "$info" | jq -r '.state // empty')
+  issue_labels=$(printf '%s' "$info" | jq -r '.labels[]?.name // empty')
+  issue_body=$(printf '%s' "$info" | jq -r '.body // ""')
+
+  must_stay=0
+  [ "$(frontmatter_value "$file" close_on_merge)" = false ] && must_stay=1
+  if printf '%s\n' "$issue_labels" | grep -qxF wayfinder:map; then must_stay=1; fi
+  if printf '%s\n' "$issue_labels" | grep -qxF ready-for-human; then must_stay=1; fi
+  repo=$(issue_repo "$ticket")
+  if ! subs=$(gh api "repos/$repo/issues/$(issue_number "$ticket")/sub_issues?per_page=1" --jq 'length' 2> /dev/null); then
+    refuse "could not read the sub-issues of the ticket $ticket of the task \`$ticket_task\`; a spec must never be closed, and nothing can tell whether it is one"
+  fi
+  case $subs in
+    "" | *[!0-9]*) refuse "the sub-issues of the ticket $ticket of the task \`$ticket_task\` read as \`$subs\`, not a count" ;;
+    0) ;;
+    *) must_stay=1 ;;
+  esac
+}
+
+# ticket_gate: what must hold of the ticket `ticket_read` just read, before and after the merges.
+# A ticket that must stay open and is closed blocks, and is not reopened. A ticket that closes
+# blocks while an acceptance criterion is unticked.
+ticket_gate() {
+  local pr unticked
+  if [ "$issue_state" = CLOSED ]; then
+    if [ "$must_stay" = 1 ]; then
+      pr=$(closing_pr "$ticket")
+      refuse "$ticket of the task \`$ticket_task\` must stay open and is closed${pr:+, closing-referenced by $pr}. It was not reopened: that is a person's"
+    fi
+    return
+  fi
+  [ "$must_stay" = 0 ] || return 0
+  unticked=$(acceptance_unticked "$issue_body")
+  if [ -n "$unticked" ]; then
+    refuse "$ticket still has unticked acceptance criteria; not closed: $unticked"
+  fi
+}
+
 # --- Pre-flight ---------------------------------------------------------------------------------
 
 if git -C "$root" remote get-url origin > /dev/null 2>&1; then
@@ -311,6 +434,12 @@ pin_conflict_only() {
 
 base_branch=$(task_base "$task_file")
 base_ref=origin/$base_branch
+
+# Every chain task's ticket is read now, before the first pull request merges.
+for file in "${chain_files[@]}"; do
+  ticket_read "$file"
+  [ -z "$ticket" ] || ticket_gate
+done
 
 start=$SECONDS
 while true; do
@@ -369,6 +498,7 @@ while true; do
   fi
   if [ -n "$pin_conflict" ]; then
     echo "merge: this pull request conflicts with $base_ref only in the pages' \`verified_commit:\`/\`verified:\` lines. The \`repin\` step merges the base keeping this branch's pins and moves them; the task goes there" >&2
+    expected_exit=1
     exit 1
   fi
   if [ -z "$wait_more" ]; then
@@ -462,63 +592,19 @@ fi
 merged_text=$(printf '%s, ' "${merged_urls[@]}" 2> /dev/null || true)
 merged_text=${merged_text%, }
 
-# --- The tickets --------------------------------------------------------------------------------
-
-issue_number() { printf '%s\n' "$1" | sed -E 's#^https://github\.com/[^/]+/[^/]+/issues/([0-9]+)$#\1#'; }
-
-# closing_pr <ticket>: the pull request among all of them whose closing references hold the ticket,
-# as its URL, or nothing.
-closing_pr() {
-  local ticket=$1 url want refs
-  want="$(issue_repo "$ticket")#$(issue_number "$ticket")"
-  for url in "${all_prs[@]}"; do
-    [ -n "$url" ] || continue
-    refs=$(gh pr view "$url" --json closingIssuesReferences \
-      --jq '.closingIssuesReferences[]? | if (.repository.nameWithOwner // "") == "" then "#\(.number)" else "\(.repository.nameWithOwner)#\(.number)" end' 2> /dev/null || true)
-    if printf '%s\n' "$refs" | grep -qxF "$want" || printf '%s\n' "$refs" | grep -qxF "#$(issue_number "$ticket")"; then
-      echo "$url"; return
-    fi
-  done
-}
-
-project_repo=$(cd "$root" && gh repo view --json nameWithOwner --jq '.nameWithOwner // empty' 2> /dev/null || true)
+# --- The tickets, closed ------------------------------------------------------------------------
 
 for file in "${chain_files[@]}"; do
-  id=$(frontmatter_value "$file" id)
-  ticket=$(frontmatter_value "$file" ticket)
+  ticket_read "$file"
   [ -n "$ticket" ] || continue
-  if ! issue_url "$ticket"; then
-    refuse "the task \`$id\` names its ticket as \`$ticket\`, which is not a full issue URL; nothing can be closed"
-  fi
-  if ! info=$(gh issue view "$ticket" --json state,labels,body 2> /dev/null); then
-    refuse "could not read the ticket $ticket of the task \`$id\`"
-  fi
-  issue_state=$(printf '%s' "$info" | jq -r '.state // empty')
-  issue_labels=$(printf '%s' "$info" | jq -r '.labels[]?.name // empty')
-  issue_body=$(printf '%s' "$info" | jq -r '.body // ""')
-
-  must_stay=0
-  [ "$(frontmatter_value "$file" close_on_merge)" = false ] && must_stay=1
-  if printf '%s\n' "$issue_labels" | grep -qxF wayfinder:map; then must_stay=1; fi
-  if printf '%s\n' "$issue_labels" | grep -qxF ready-for-human; then must_stay=1; fi
-
+  ticket_gate
   if [ "$issue_state" = CLOSED ]; then
-    if [ "$must_stay" = 0 ]; then
-      echo "merge: $ticket is already closed"
-      continue
-    fi
-    pr=$(closing_pr "$ticket")
-    refuse "$ticket of the task \`$id\` must stay open and is closed${pr:+, closing-referenced by $pr}. It was not reopened: that is a person's"
+    echo "merge: $ticket is already closed"
+    continue
   fi
-
   if [ "$must_stay" = 1 ]; then
     echo "merge: $ticket stays open: the task does not close it"
     continue
-  fi
-
-  unticked=$(printf '%s\n' "$issue_body" | awk '/^[ \t]*[-*] \[ \]/ { print "  " NR ": " $0 }' | tr '\n' '; ')
-  if [ -n "$unticked" ]; then
-    refuse "$ticket still has unticked criteria; not closed: $unticked"
   fi
 
   if [ -n "$project_repo" ] && [ "$project_repo" = "$(issue_repo "$ticket")" ]; then
