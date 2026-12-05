@@ -9,9 +9,14 @@
 #
 # Nothing merges before the whole pre-flight has passed:
 #
-#   - every pull request of the chain (each task's extras, then the top task's own) is re-read
-#     through `check_target`'s verdict in lib.sh: `green`, open, not a draft, on the head the
-#     worktree is on;
+#   - every pull request of the chain (each task's extras, then its own) is re-read through
+#     `check_target`'s verdict in lib.sh: `green`, open, not a draft, on the head the worktree is
+#     on. A lower task's worktrees are gone (it skips `merge` and runs `extra-cleanup`), so its
+#     extra pull requests are found with `gh pr list --head <branch>` from the extra repository's
+#     main checkout and its pull requests are read against the branch's ref; its own pull request
+#     here is checked and never merged by itself, the top one's merge takes it down;
+#     an extra repository with no pull request and no branch, local or on origin, was left unchanged,
+#     unless a closed pull request is found on the branch: that one blocks;
 #   - every `requires:` of every chain task is resolved: a pull request URL is merged, an issue URL
 #     is closed. Every value is a full URL; any other value blocks;
 #   - every chain task's `ticket:` is read live: a value that is not a full issue URL, an unreadable
@@ -26,7 +31,9 @@
 # One conflict is not a block: a conflict on the task's own pull request that touches the pages'
 # `verified_commit:`/`verified:` lines alone exits non-zero without reporting, so the step's
 # `on_fail` sends the task to `repin` (the `pin` script, which merges the base keeping the pins).
-# A conflict on an extra repository's pull request blocks: `repin` acts on this worktree only.
+# A conflict on an extra repository's pull request, or on a lower task's own, blocks: `repin` acts
+# on this worktree only. The conflict is classified against the ref `repin` merges: `origin/` of
+# the task's `starts_from`, else its `base` (`task_origin_base` in lib.sh, shared with `pins.sh`).
 #
 # The script is idempotent: a resume skips the pull requests that merged, re-reads the rest and
 # continues. A merge that fails after an earlier one went in blocks, naming every pull request that
@@ -233,7 +240,8 @@ extra_base() {
 
 # --- Pull requests ------------------------------------------------------------------------------
 
-targets=()   # "<role>|<label>|<dir>|<url>|<state>", in merge order; state is `open` or `merged`
+targets=()   # "<role>|<label>|<dir>|<url>|<state>|<branch>", in merge order; state is `open` or `merged`;
+             # branch is set when no worktree of the task is read: the head is read from its ref
 all_prs=()   # every pull request found, for the closing-reference search and the comment
 pr_seen=()
 pr_remember() { local u=$1 p; for p in "${pr_seen[@]}"; do [ "$p" = "$u" ] && return 0; done; pr_seen+=("$u"); all_prs+=("$u"); }
@@ -254,29 +262,63 @@ for file in "${chain_files[@]}"; do
   id=$(frontmatter_value "$file" id)
   branch=$(branch_for "$file")
   base_branch=$(task_base "$file")
+  lower=1
+  [ "$file" = "$top_file" ] && lower=
   extra_names_for "$file"
   for name in "${extra_names[@]}"; do
     checkout=$(extra_checkout "$name")
     path=$(extra_worktree "$name" "$branch")
-    if ! on_branch "$path" "$branch"; then
+    ref_branch=
+    if [ -n "$lower" ] && ! on_branch "$path" "$branch"; then
+      # A lower task skips `merge` and runs `extra-cleanup`, so its worktree is gone: its pull
+      # requests are looked up from the extra repository's main checkout and read against the
+      # branch's ref there.
+      path=$checkout ref_branch=$branch
+    elif ! on_branch "$path" "$branch"; then
       environment "the task names $name and $path is not a worktree on $branch"
     fi
     find_pr "$path" "$branch"
     if [ -z "$found_url" ]; then
       # extra-handover opens no pull request for a repository the task changed nothing in.
       ebase=$(extra_base "$checkout" "$base_branch")
-      git -C "$path" fetch -q origin "$ebase" 2> /dev/null || true
-      if [ -n "$ebase" ] && git -C "$path" rev-parse -q --verify "origin/$ebase" > /dev/null \
+      git -C "$checkout" fetch -q origin "$ebase" 2> /dev/null || true
+      if [ -n "$ref_branch" ]; then
+        # A closed pull request is a lower task's work that was dropped, even with its branch
+        # deleted: it is a target, and check_target blocks on its state.
+        found_url=$(cd "$path" && gh pr list --head "$branch" --state closed --json url --jq '.[0].url // empty' 2> /dev/null || true)
+        if [ -n "$found_url" ]; then
+          targets+=("lower|the $name pull request of \`$id\`|$path|$found_url|open|$ref_branch")
+          pr_remember "$found_url"
+          continue
+        fi
+        # No worktree: extra-handover pushes nothing for a repository the task left unchanged and
+        # extra-cleanup then deletes the local branch, so a branch on neither side is a task that
+        # changed nothing here. Otherwise compare the branch's ref.
+        if ! git -C "$checkout" rev-parse -q --verify "refs/heads/$branch" > /dev/null; then
+          rc_ls=0
+          git -C "$checkout" ls-remote --exit-code -q origin "refs/heads/$branch" > /dev/null 2>&1 || rc_ls=$?
+          if [ "$rc_ls" -eq 2 ]; then
+            echo "merge: $name changes nothing for \`$id\`; no pull request or branch there"
+            continue
+          fi
+        fi
+        if [ -n "$ebase" ] && git -C "$checkout" rev-parse -q --verify "refs/heads/$branch" > /dev/null \
+          && git -C "$checkout" rev-parse -q --verify "origin/$ebase" > /dev/null \
+          && git -C "$checkout" diff --quiet "origin/$ebase" "refs/heads/$branch"; then
+          echo "merge: $name changes nothing for \`$id\`; no pull request there"
+          continue
+        fi
+      elif [ -n "$ebase" ] && git -C "$path" rev-parse -q --verify "origin/$ebase" > /dev/null \
         && git -C "$path" diff --quiet "origin/$ebase" HEAD; then
         echo "merge: $name changes nothing for \`$id\`; no pull request there"
         continue
       fi
       refuse "no pull request is open or merged on \`$branch\` in $name, and the task \`$id\` changes it"
     fi
-    targets+=("extra:$name|the $name pull request of \`$id\`|$path|$found_url|$found_state")
+    targets+=("extra:$name|the $name pull request of \`$id\`|$path|$found_url|$found_state|$ref_branch")
     pr_remember "$found_url"
   done
-  if [ "$file" = "$top_file" ]; then
+  if [ -z "$lower" ]; then
     if task_unchanged "$root" "$task_file"; then
       echo "merge: nothing changed in this repository, so this task has no pull request here"
       continue
@@ -285,12 +327,21 @@ for file in "${chain_files[@]}"; do
     if [ -z "$found_url" ]; then
       refuse "no pull request is open or merged on \`$branch\` in this repository"
     fi
-    targets+=("app|this task's own pull request|$root|$found_url|$found_state")
+    targets+=("app|this task's own pull request|$root|$found_url|$found_state|")
     pr_remember "$found_url"
   else
-    # Merged by the top pull request's stack; remembered for the tickets and the comment.
+    # Merged by the top pull request's stack, so a target to check and never one to merge: read
+    # against its branch's ref, since its worktree may be gone. A task that changed nothing here
+    # has none.
     find_pr "$root" "$branch"
-    [ -n "$found_url" ] && pr_remember "$found_url"
+    if [ -z "$found_url" ]; then
+      found_url=$(cd "$root" && gh pr list --head "$branch" --state closed --json url --jq '.[0].url // empty' 2> /dev/null || true)
+      [ -z "$found_url" ] || found_state=open
+    fi
+    if [ -n "$found_url" ]; then
+      targets+=("lower|the pull request of \`$id\`|$root|$found_url|$found_state|$branch")
+      pr_remember "$found_url"
+    fi
   fi
 done
 
@@ -387,8 +438,8 @@ ticket_gate() {
 # --- Pre-flight ---------------------------------------------------------------------------------
 
 if git -C "$root" remote get-url origin > /dev/null 2>&1; then
-  git -C "$root" fetch -q origin "$(task_base "$task_file")" 2> /dev/null \
-    || echo "merge: could not fetch origin/$(task_base "$task_file"); a conflict will be classified against the local ref" >&2
+  git -C "$root" fetch -q origin "$(task_origin_base "$task_file")" 2> /dev/null \
+    || echo "merge: could not fetch origin/$(task_origin_base "$task_file"); a conflict will be classified against the local ref" >&2
 fi
 
 # requires_state <value>: sets `requires_verdict` to clear, pending or blocked, and
@@ -432,8 +483,7 @@ pin_conflict_only() {
   esac
 }
 
-base_branch=$(task_base "$task_file")
-base_ref=origin/$base_branch
+base_ref=origin/$(task_origin_base "$task_file")
 
 # Every chain task's ticket is read now, before the first pull request merges.
 for file in "${chain_files[@]}"; do
@@ -462,9 +512,9 @@ while true; do
 
   if [ -z "$blocked_msg" ]; then
     for t in "${targets[@]}"; do
-      IFS='|' read -r role label dir url built <<< "$t"
+      IFS='|' read -r role label dir url built ref_branch <<< "$t"
       [ "$built" = merged ] && continue
-      check_target "$label" "$dir" "$url"
+      check_target "$label" "$dir" "$url" "$ref_branch"
       case $state in
         green) ;;
         pending | stale)
@@ -557,14 +607,16 @@ merge_async() {
 }
 
 for t in "${targets[@]}"; do
-  IFS='|' read -r role label dir url built <<< "$t"
+  IFS='|' read -r role label dir url built ref_branch <<< "$t"
+  # A lower task's own pull request is merged by the top one's stack: it was checked, never merged here.
+  [ "$role" = lower ] && continue
   pr_state=$(cd "$dir" && gh pr view "$url" --json state --jq '.state // empty' 2> /dev/null || true)
   if [ "$built" = merged ] || [ "$pr_state" = MERGED ]; then
     echo "merge: $url is already merged; skipping it"
     merged_has "$url" || merged_urls+=("$url")
     continue
   fi
-  check_target "$label" "$dir" "$url"
+  check_target "$label" "$dir" "$url" "$ref_branch"
   if [ "$state" != green ]; then
     refuse "merged so far: ${merged_urls[*]:-none}. $label is now $state, $url$detail. Nothing more was merged"
   fi
