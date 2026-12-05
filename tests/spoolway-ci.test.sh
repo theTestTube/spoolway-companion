@@ -43,7 +43,9 @@ case "$1 $2" in
       sed '1d' .mergeable_seq > .mergeable_seq.tmp && mv .mergeable_seq.tmp .mergeable_seq
     elif [ -f .mergeable ]; then mergeable=$(cat .mergeable); else mergeable=MERGEABLE; fi
     if [ -f .merge_state ]; then state=$(cat .merge_state); else state=CLEAN; fi
-    printf '{"headRefOid":"%s","mergeable":"%s","mergeStateStatus":"%s"}\n' "$head" "$mergeable" "$state"
+    if [ -f .pr_state ]; then pr_state=$(cat .pr_state); else pr_state=OPEN; fi
+    if [ -f .draft ]; then draft=$(cat .draft); else draft=false; fi
+    printf '{"headRefOid":"%s","mergeable":"%s","mergeStateStatus":"%s","state":"%s","isDraft":%s}\n' "$head" "$mergeable" "$state" "$pr_state" "$draft"
     ;;
 esac
 exit 0
@@ -64,7 +66,7 @@ run() {
     bash scripts/spoolway/ci.sh "$@") > "$work/out" 2> "$work/err"
   rc=$?
 }
-reset() { rm -f "$app/.head" "$app/.pr" "$app/.checks" "$app/.mergeable" "$app/.merge_state" "$app/.mergeable_seq" "$CALLS"; }
+reset() { rm -f "$app/.head" "$app/.pr" "$app/.checks" "$app/.mergeable" "$app/.merge_state" "$app/.mergeable_seq" "$app/.pr_state" "$app/.draft" "$CALLS"; }
 
 green='[{"name":"Gates","bucket":"pass","link":"https://ci/1"},{"name":"Lint","bucket":"skipping","link":"https://ci/2"}]'
 red='[{"name":"Gates","bucket":"pass","link":"https://ci/1"},{"name":"Typecheck","bucket":"fail","link":"https://ci/run/42"}]'
@@ -97,6 +99,18 @@ echo "$running" > "$app/.checks"
 echo '[{"name":"Typecheck","bucket":"fail","link":"https://ci/run/42"},{"name":"E2E","bucket":"pending","link":"https://ci/run/77"}]' > "$app/.checks"
 WAIT=60 run
 check "a red check fails at once, without waiting for the unfinished ones" '[ $rc -eq 1 ] && grep -q "https://ci/run/42" "$work/err"'
+
+# A draft or a closed pull request fails at once, however long the wait would be.
+echo "$green" > "$app/.checks"; echo true > "$app/.draft"
+SECONDS=0; WAIT=3000 run
+check "a draft with green checks fails at once, naming the state" '[ $rc -eq 1 ] && [ $SECONDS -lt 30 ] && grep -q "is draft" "$work/err" && grep -q "pull/5" "$work/err" && ! grep -q "not finished" "$work/err"' "rc=$rc $(cat "$work/err")"
+echo "$running" > "$app/.checks"
+SECONDS=0; WAIT=3000 run
+check "a draft with checks still running fails at once as a draft" '[ $rc -eq 1 ] && [ $SECONDS -lt 30 ] && grep -q "is draft" "$work/err"' "rc=$rc $(cat "$work/err")"
+rm "$app/.draft"; echo CLOSED > "$app/.pr_state"; echo "$green" > "$app/.checks"
+SECONDS=0; WAIT=3000 run
+check "a closed pull request fails at once, naming the state" '[ $rc -eq 1 ] && [ $SECONDS -lt 30 ] && grep -q "is closed" "$work/err" && grep -q "CLOSED" "$work/err" && grep -q "pull/5" "$work/err"' "rc=$rc $(cat "$work/err")"
+rm "$app/.pr_state"; echo "$green" > "$app/.checks"
 
 echo '[]' > "$app/.checks"
 run

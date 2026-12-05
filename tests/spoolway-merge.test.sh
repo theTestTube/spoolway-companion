@@ -721,6 +721,13 @@ run_merge
 check "a lower chain pull request that is a draft blocks with nothing merged" \
   '[ $rc -ne 0 ] && [ ! -s "$MERGES" ] && grep -q "draft" "$REPORTS" && grep -q "$lowerurl" "$REPORTS"' "rc=$rc merges=$(cat "$MERGES") reports=$(cat "$REPORTS")"
 
+chain_app lower-draft-pending
+pr_json "$lowerurl" "$lower_head" MERGEABLE OPEN true
+pr_checks "$lowerurl" '[{"name":"Gates","bucket":"pending","link":"https://ci/61"}]'
+run_merge
+check "a lower chain pull request that is a draft with pending checks blocks as a draft, nothing merged" \
+  '[ $rc -ne 0 ] && [ ! -s "$MERGES" ] && grep -q "draft" "$REPORTS" && grep -q "$lowerurl" "$REPORTS"' "rc=$rc merges=$(cat "$MERGES") reports=$(cat "$REPORTS")"
+
 chain_app lower-red
 pr_json "$lowerurl" "$lower_head"
 pr_checks "$lowerurl" '[{"name":"Gates","bucket":"fail","link":"https://ci/61"}]'
