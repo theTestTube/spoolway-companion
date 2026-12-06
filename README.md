@@ -324,6 +324,38 @@ digest. The routine's task names a fixed digest, so each week's `ticket:` must b
 digest: until the job can name "the open digest", a person points the routine at it after the
 first run, or the batch is queued by hand.
 
+### Run reports: closed and triaged
+
+A run report is closed by a command, never by a lane (version 1.6 of `feeding-back`). The weekly
+`counts` step closes, as completed, every open `run-report` issue cited in at least one `Origin`
+list (the lines `- https://github.com/<repo>/issues/<n>` of an issue's body or of any comment,
+`#issuecomment-` URLs excluded) all of whose citing issues are closed, with a comment naming those
+issues and the batch's digest, and lists each close in the counts comment. A close the tracker
+refuses is a note on that comment, not a stop. `apply` closes a report it drops as not planned,
+with its reason. Both remove the queue-state labels; `run-report` stays. The intake and route
+prompts still forbid the agent to close or label an existing issue.
+
+The `feeding-back-urgent` pipeline is the daily out-of-cycle batch. Its `select` step is a command:
+it selects the open `run-report` issues labelled `P1-high` or `bug` that no `Origin` list cites, and
+with none the task goes straight to `collect` and `done`, so no agent runs. With some, `intake` and
+`route` run over only those reports, and `notify` comments on the open weekly digest instead of
+opening its own, listing as "needs a person" any selected report that was not routed; the next
+day's run selects it again. It reads no pull request and no participant feedback, and closes nothing
+but a report it drops. `route` proposes for a target a priority at least as high as its most urgent
+report's. What queues it is a second job in the machine's jobs file, beside the weekly one:
+
+```toml
+[jobs.daily-feeding-back-urgent]
+schedule = "0 6 * * *"
+pipeline = "feeding-back-urgent"
+routine = "daily-feeding-back-urgent"
+base = "main"
+```
+
+`routine` holds the task document from `.spoolway/templates/tasks/feeding-back-urgent.md`, bound by
+`ticket:` to any issue of the repository that holds the digests; the batch finds the open weekly
+digest itself.
+
 ## Dependencies
 
 | Dependency | Licence | Used for | Required |

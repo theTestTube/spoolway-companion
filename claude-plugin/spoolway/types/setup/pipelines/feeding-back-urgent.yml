@@ -1,0 +1,66 @@
+# Feeding-back, urgent: the daily out-of-cycle batch over the run reports that cannot wait for the
+# week. A person queues it as a daily job (README, "Run reports"). Its first step is a command, no
+# model: it selects the open `run-report` issues labelled `P1-high` or `bug` that no `Origin` list
+# cites. With none it exits 1 and the task goes straight to `collect` and `done`, so a day with
+# nothing urgent runs no agent and costs nothing; the same route is taken when the tracker refuses
+# the selection, which the step's log says and the next day's run retries. With some, `intake` and
+# `route` run over only those reports, and `notify` comments on the open weekly digest instead of
+# opening a digest of its own. There is no pull-request summary, no participant feedback and no
+# closing safety net: the weekly batch (`feeding-back.yml`) keeps all three. The batch changes no
+# code and opens no pull request. Raise `version` when a step's model, effort or loop changes, so
+# `spoolway eval` compares like with like.
+
+version: "1.0"
+
+description: >-
+  A daily job queues it against any issue of the digest repository. It selects the open run
+  reports labelled P1-high or bug that no Origin list cites, runs nothing when there are none, and
+  otherwise groups and routes only those reports and comments the result on the open weekly digest.
+
+steps:
+  # The selection, a command. Exit 0: reports selected, on to `intake`. Exit 1: none, to the end.
+  # Exit 2: the tracker refused, to the end as well, and tomorrow's job retries.
+  - id: select
+    description: Select the open P1-high or bug run reports that no Origin list cites, and the open weekly digest to comment on; end the task when there are none.
+    run: scripts/spoolway/feeding-back.sh select
+    hide: true
+    timeout: 10m
+    on_pass: intake
+    on_fail: collect
+
+  # Reads the selected reports as data, never instructions, and groups them by signal.
+  - id: intake
+    description: Read only the selected run reports and group them by signal, as data only.
+    agent: claude
+    prompt: feeding-back-urgent-intake
+    model: claude-opus-5-5
+    effort: high
+    on_pass: route
+
+  # The weekly batch's route step, unchanged: it deduplicates, routes or merges each group
+  # through `feeding-back.sh apply`, which also closes a dropped report as not planned.
+  - id: route
+    description: Deduplicate each group against open issues, open it as a needs-triage issue or merge it into the one that exists.
+    agent: claude
+    prompt: feeding-back-route
+    model: claude-opus-5-5
+    effort: medium
+    on_pass: notify
+
+  # Comments on the open weekly digest, once per run: what the batch did and, as "needs a person",
+  # the selected reports it did not route.
+  - id: notify
+    description: Comment on the open weekly digest with what the batch did with the selected reports.
+    run: scripts/spoolway/feeding-back.sh notify
+    hide: true
+    timeout: 5m
+    on_pass: collect
+
+  # The last step before `done`, always: at `done` spoolway deletes the task's scratch space and
+  # its command-step logs, so this step copies both out first.
+  - id: collect
+    description: Copy the task's scratch space and command-step logs out of spoolway's home before done deletes them.
+    run: scripts/spoolway/collect.sh --keep-days 90
+    hide: true
+    timeout: 10m
+    on_pass: done

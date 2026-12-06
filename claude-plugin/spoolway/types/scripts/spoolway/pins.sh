@@ -483,8 +483,7 @@ push() {
 merge_origin_base() {
   local origin_branch ref rc
   merged=0
-  origin_branch=$(task_starts_from "$task_file")
-  origin_branch=${origin_branch:-$(task_base "$task_file")}
+  origin_branch=$(task_origin_base "$task_file")
   ref=origin/$origin_branch
   git rev-parse -q --verify "$ref" > /dev/null || return 0
   rc=0
