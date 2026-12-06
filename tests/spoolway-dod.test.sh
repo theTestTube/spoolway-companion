@@ -42,7 +42,7 @@ check "the dod prompt waits for the person and never ends its turn on a question
 check "the dod prompt asks one batch question and reads the handoff notes" 'grep -q "needs a person:" "$dp" && grep -q "for a person:" "$dp" && grep -q "once" "$dp"'
 up="$types/setup/prompts/developing-unblock/PROMPT.md"
 check "the unblock prompt sends a dod code fix back through ci, never past dod" \
-  'grep -q "stopped on \`ci\`, or on \`dod\` after a code fix, once it is pushed: name \`ci\` as the next step" "$up" && grep -q "\-\-stage ci" "$up"'
+  'grep -q "stopped on \`ci\`, or on \`dod\` after a code fix, once it is pushed: name \`ci\` as the next step" "$up" && ! grep -q -- "--stage" "$up"'
 check "the unblock prompt pushes a ci, dod or merge code fix, never force-pushes, before sending it back through ci" \
   'grep -q "After a code fix to a \`ci\`, \`dod\` or \`merge\` block, push the branch as it is" "$up" && grep -q "never$" "$up" && grep -q "a force-push, never re-run \`handover\`" "$up" && grep -q "then commit, push the branch and send the task back through \`ci\`" "$up"'
 # Offline evidence for the live criterion that nobody answering leaves the task in `dod`: in both shipped
