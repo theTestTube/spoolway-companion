@@ -446,10 +446,11 @@ own_step() {
 # closed and draft: the pull request's own state). Sets `target_head` to the head read. The verdict
 # reads `mergeable`/`mergeStateStatus` and `state`/`isDraft` beside the checks: CONFLICTING is its own
 # state, an UNKNOWN mergeability is pending even when every check is green, and a pull request that
-# is merged or closed, or still a draft, is never read as green. stale means the pull request's head
+# is merged or closed, or still a draft, is never read as green. closed and draft are read before
+# the checks, right after stale, so a draft whose checks are still running reads draft, not pending. stale means the pull request's head
 # is not the commit <dir> is on, so its checks are not those of this work and are not read. The
-# `ci` step waits on everything but red and conflicting; the `merge` step waits only on pending and
-# stale, and blocks on the rest. A fourth argument, a branch, reads the local head from that
+# `ci` step waits only on pending, none and stale, and fails at once on the rest (red, conflicting,
+# closed, draft); the `merge` step waits only on pending and stale, and blocks on the rest. A fourth argument, a branch, reads the local head from that
 # branch's ref in <dir> instead of from <dir>'s HEAD, for a pull request whose worktree is gone or
 # was never here: a branch with no local ref has nothing to compare, so it is never stale.
 check_target() {
@@ -475,6 +476,10 @@ check_target() {
     state=closed detail="  the pull request is ${pr_state}"
     return
   fi
+  if [ "$is_draft" = true ]; then
+    state=draft detail="  the pull request is a draft"
+    return
+  fi
   if [ "$mergeable" = CONFLICTING ] || [ "$merge_state" = DIRTY ]; then
     state=conflicting detail=
     return
@@ -490,10 +495,6 @@ check_target() {
   if [ -n "$detail" ]; then state=pending; return; fi
   if [ -z "$mergeable" ] || [ "$mergeable" = UNKNOWN ]; then
     state=pending detail="  mergeability is UNKNOWN; GitHub has not finished computing it"
-    return
-  fi
-  if [ "$is_draft" = true ]; then
-    state=draft detail="  the pull request is a draft"
     return
   fi
   state=green detail=
