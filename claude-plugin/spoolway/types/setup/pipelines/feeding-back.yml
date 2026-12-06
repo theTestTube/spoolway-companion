@@ -6,11 +6,14 @@
 # `spoolway eval` compares like with like. 1.1 adds `rotate`, 1.2 adds `architecture`, 1.3 reads
 # participant feedback and answers it under the relay rule, 1.4 summarises the open pull requests of
 # the project's repositories on the digest, 1.5 breaks intake's groups down by the pipeline variant
-# that saw each input. The digest is bound without the
+# that saw each input, 1.6 closes run reports (the `counts` step's safety net, and `apply` for a
+# dropped one) and makes `route` propose a priority at least as high as its most urgent report's.
+# The daily out-of-cycle batch over urgent reports is its own pipeline, `feeding-back-urgent.yml`.
+# The digest is bound without the
 # close-on-merge label
 # (`close_on_merge: false` in the task document), and the worktree is removed at `done`.
 
-version: "1.5"
+version: "1.6"
 
 description: >-
   The owner queues a Feeding-back task against the week's digest issue and gets its run reports
@@ -54,10 +57,13 @@ steps:
     effort: medium
     on_pass: counts
 
-  # The closing comment on the digest: received, routed, merged into an existing issue, dropped, and
-  # the open pull requests the intake step listed with what each waits on.
+  # The closing comment on the digest: received, routed, merged into an existing issue, dropped, the
+  # run reports closed, and the open pull requests the intake step listed with what each waits on.
+  # Before it posts, the command closes, as completed, every open `run-report` issue cited in an
+  # `Origin` list all of whose citing issues are closed: the safety net over every report. A lane
+  # closes nothing; a close the tracker refuses is a note on the comment, not a stop.
   - id: counts
-    description: Post the counts of the batch as one comment on the digest issue.
+    description: Close the run reports whose every target is closed, then post the counts of the batch as one comment on the digest issue.
     run: scripts/spoolway/feeding-back.sh counts
     hide: true
     timeout: 5m
