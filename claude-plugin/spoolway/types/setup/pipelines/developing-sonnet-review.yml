@@ -13,7 +13,7 @@
 # compares like with like. A variant is a separate pipeline file. Run parameters live in the task
 # document, never here.
 
-version: "1.3"
+version: "1.4"
 
 description: >-
   One ticket becomes one pull request, with a pull request in each extra repository the task

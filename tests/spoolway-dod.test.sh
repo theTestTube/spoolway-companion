@@ -32,8 +32,8 @@ for p in developing developing-sonnet-review; do
   check "$p: ci passes on to dod, dod on to merge" \
     'awk "/^  - id: ci\$/ {on=1;next} on && /^  - id: / {exit} on" "$f" | grep -qx "    on_pass: dod" && grep -qx "    on_pass: merge" <<<"$step"'
 done
-check "developing is at 1.10 and the Sonnet variant at 1.3" \
-  'grep -qx "version: \"1.10\"" "$types/setup/pipelines/developing.yml" && grep -qx "version: \"1.3\"" "$types/setup/pipelines/developing-sonnet-review.yml"'
+check "developing is at 1.11 and the Sonnet variant at 1.4" \
+  'grep -qx "version: \"1.11\"" "$types/setup/pipelines/developing.yml" && grep -qx "version: \"1.4\"" "$types/setup/pipelines/developing-sonnet-review.yml"'
 
 # --- The prompts ------------------------------------------------------------------------------
 

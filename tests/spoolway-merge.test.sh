@@ -79,6 +79,10 @@ if [ "$1" = api ]; then
         if [ -f "$k" ]; then jq '.state = "MERGED"' "$k" > "$k.tmp" && mv "$k.tmp" "$k"; fi
         apply '{"merged":true}'
       fi ;;
+    repos/*/issues/*/timeline)
+      rest=${path#repos/}; repo=${rest%%/issues/*}; n=${rest#*/issues/}; n=${n%%/*}
+      k=$STATE/$(key "https://github.com/$repo/issues/$n").timeline
+      if [ -f "$k" ]; then apply "$(cat "$k")"; else apply '[]'; fi ;;
     *) apply '{}' ;;
   esac
   exit 0
@@ -139,6 +143,7 @@ case "$sub" in
       esac
     done
     k=$STATE/$(key "$url").issue
+    [ -f "$STATE/$(key "$url").unreadable" ] && exit 1
     if [ -f "$k" ]; then apply "$(cat "$k")"; else apply '{"state":"OPEN","labels":[],"body":""}'; fi
     exit 0 ;;
   "issue comment")
@@ -147,6 +152,7 @@ case "$sub" in
     exit 0 ;;
   "issue close")
     url=$1; k=$STATE/$(key "$url").issue
+    [ -f "$STATE/$(key "$url").closefail" ] && exit 1
     if [ -f "$k" ]; then jq '.state = "CLOSED"' "$k" > "$k.tmp" && mv "$k.tmp" "$k"; fi
     exit 0 ;;
   "issue edit")
@@ -210,11 +216,26 @@ pr_open() {
 # pr_fail <url> <reason>: the merge request answers `failed` with that reason.
 pr_fail() { printf '%s' "$2" > "$STATE/$(urlkey "$1").fail"; }
 
-# issue_json <url> <state> <labels comma> <body>
+# issue_json <url> <state> <labels comma> <body> [<comment body>...]
 issue_json() {
-  jq -n --arg s "$2" --arg labels "$3" --arg body "$4" \
-    '{state: $s, labels: ($labels | split(",") | map(select(. != "")) | map({name: .})), body: $body}' \
-    > "$STATE/$(urlkey "$1").issue"
+  local url=$1 state=$2 labels=$3 body=$4
+  shift 4
+  jq -n --arg s "$state" --arg labels "$labels" --arg body "$body" '$ARGS.positional as $c |
+    {state: $s, labels: ($labels | split(",") | map(select(. != "")) | map({name: .})), body: $body,
+     comments: ($c | map({body: .}))}' --args "$@" \
+    > "$STATE/$(urlkey "$url").issue"
+}
+
+# timeline <report url> <source issue url>...: the issues GitHub lists as cross-referencing it.
+timeline() {
+  local url=$1 src out='[' first=1
+  shift
+  for src in "$@"; do
+    [ "$first" = 1 ] || out+=','
+    out+=$(jq -nc --arg u "$src" '{event: "cross-referenced", source: {type: "issue", issue: {html_url: $u}}}')
+    first=0
+  done
+  printf '%s]\n' "$out" > "$STATE/$(urlkey "$url").timeline"
 }
 
 # new_repo <dir>: a checkout on `develop` with a bare origin beside it and one commit.
@@ -527,6 +548,86 @@ run_merge
 check "a closed requires issue lets the merge through" \
   '[ $rc -eq 0 ] && grep -q "$url" "$MERGES"' "rc=$rc reports=$(cat "$REPORTS") merges=$(cat "$MERGES")"
 
+# --- 10b. A closed ticket closes the run reports its Origin lists cite -------------------------
+
+# merged_ticket <ticket-url> <body> [<comment>...]: a clean single-repository merge of task t1
+# whose ticket is open with the given body and comments. Sets `url`, the pull request.
+merged_ticket() {
+  local t=$1 body=$2
+  shift 2
+  setup runreports
+  git -C "$app" checkout -q -b task/t1
+  app_commit "feat: the change"
+  make_task merge t1 "ticket: $t"
+  issue_json "$t" OPEN "spoolway:in-progress,needs-triage" "$body" "$@"
+  url=https://github.com/o/app/pull/101
+  pr_open "$app" task/t1 "$url"
+  pr_json "$url" "$(app_head)"
+  pr_checks "$url" '[{"name":"Gates","bucket":"pass","link":"https://ci/101"}]'
+}
+closed_issue() { grep -q "gh issue $close_word $1 --reason completed" "$CALLS"; }
+
+tk=https://github.com/o/app/issues/111
+r1=https://github.com/o/app/issues/112   # a report only the ticket cites
+r2=https://github.com/o/app/issues/113   # a report a second, open issue also cites
+r3=https://github.com/o/app/issues/114   # not a run-report
+other=https://github.com/o/other/issues/115
+merged_ticket "$tk" "Fix it." \
+  $'Origin, from the weekly digest https://github.com/o/app/issues/1:\n- '"$r1"$'\n- '"$r2"$'\n- https://github.com/o/app/issues/1#issuecomment-99\n- '"$r3"
+issue_json "$r1" OPEN "run-report,needs-triage,keep-me" "A run report."
+issue_json "$r2" OPEN "run-report,spoolway:review" "Another run report."
+issue_json "$r3" OPEN "bug" "Not a run report."
+timeline "$r1" "$tk"
+timeline "$r2" "$tk" "$other"
+timeline "$r3" "$tk"
+issue_json "$other" OPEN "needs-triage" $'Also a target.\n\nOrigin, from the weekly digest https://github.com/o/app/issues/1:\n- '"$r2"
+run_merge
+check "a report only the ticket cites is closed completed with the targets and pull requests named" \
+  'closed_issue "$r1" && grep -qF "$tk" "$STATE/$(urlkey "$r1").comments" && grep -qF "$url" "$STATE/$(urlkey "$r1").comments"' "rc=$rc $(cat "$CALLS" "$work/err")"
+check "the report close removes the ticket's labels and keeps run-report" \
+  'grep -q -- "--remove-label needs-triage" "$CALLS" && ! grep -q "issue edit $r1 --remove-label run-report" "$CALLS" && ! grep -q "issue edit $r1 --remove-label keep-me" "$CALLS"' "$(cat "$CALLS")"
+check "a report a second target still holds open is left open with the partial comment" \
+  '! closed_issue "$r2" && grep -qF "partly corrected by $tk; still open on $other" "$STATE/$(urlkey "$r2").comments"' "$(cat "$STATE/$(urlkey "$r2").comments" 2>&1)"
+check "an issue without run-report is ignored, and so is a digest comment URL" \
+  '! closed_issue "$r3" && ! grep -q "issue comment $r3" "$CALLS" && ! grep -q "issuecomment-99" "$CALLS" && [ $rc -eq 0 ]' "rc=$rc $(cat "$CALLS")"
+check "the second target is never touched" '! grep -q "issue comment $other" "$CALLS" && ! closed_issue "$other"' "$(cat "$CALLS")"
+
+# The second target closes: the report is no longer held open. A comment of the ticket carries the list.
+merged_ticket "$tk" "Fix it." $'Origin, from the weekly digest https://github.com/o/app/issues/1:\n- '"$r2"
+issue_json "$r2" OPEN "run-report" "Another run report."
+timeline "$r2" "$tk" "$other"
+issue_json "$other" CLOSED "" $'Origin, from the weekly digest https://github.com/o/app/issues/1:\n- '"$r2"
+run_merge
+check "a report whose other citing issue is closed closes with the ticket" \
+  '[ $rc -eq 0 ] && closed_issue "$r2" && grep -qF "$other" "$STATE/$(urlkey "$r2").comments"' "rc=$rc $(cat "$CALLS" "$work/err")"
+
+# An issue that cross-references the report without an Origin line does not hold it open; one that
+# cannot be read does.
+merged_ticket "$tk" $'Origin:\n- '"$r2"
+issue_json "$r2" OPEN "run-report" "Another run report."
+timeline "$r2" "$tk" "$other"
+issue_json "$other" OPEN "" "Mentions $r2 in prose only."
+run_merge
+check "a cross-reference that is not an Origin citation does not hold a report open" \
+  '[ $rc -eq 0 ] && closed_issue "$r2"' "rc=$rc $(cat "$CALLS" "$work/err")"
+merged_ticket "$tk" $'Origin:\n- '"$r2"
+issue_json "$r2" OPEN "run-report" "Another run report."
+timeline "$r2" "$tk" https://github.com/o/gone/issues/9
+: > "$STATE/$(urlkey https://github.com/o/gone/issues/9).unreadable"
+run_merge
+check "a citing issue that cannot be read counts as open" \
+  '[ $rc -eq 0 ] && ! closed_issue "$r2" && grep -qF "https://github.com/o/gone/issues/9" "$STATE/$(urlkey "$r2").comments"' "rc=$rc $(cat "$STATE/$(urlkey "$r2").comments" 2>&1)"
+
+# A failed report close blocks through refuse, naming the report.
+merged_ticket "$tk" $'Origin:\n- '"$r1"
+issue_json "$r1" OPEN "run-report" "A run report."
+timeline "$r1" "$tk"
+: > "$STATE/$(urlkey "$r1").closefail"
+run_merge
+check "a failed report close blocks and names the report" \
+  '[ $rc -ne 0 ] && grep -qF "$r1" "$REPORTS" && grep -q "could not close the run report" "$REPORTS"' "rc=$rc reports=$(cat "$REPORTS")"
+unset tk r1 r2 r3 other
+
 # --- 11. The merged labels equal the workflow's list ------------------------------------------
 
 merge_labels=$(sed -n 's/^close_labels=(\(.*\))$/\1/p' "$shipped/merge.sh")
@@ -537,7 +638,7 @@ check "merge.sh and the workflow strip the same labels" \
 
 # --- 12. The pipeline: merge after dod and before signals, repin behind it ---------------------
 
-for pair in "developing 1.10" "developing-sonnet-review 1.3" "developing-pi 2.2"; do
+for pair in "developing 1.11" "developing-sonnet-review 1.4" "developing-pi 2.3"; do
   set -- $pair; pip=$1; want=$2
   f="$exit_repo/claude-plugin/spoolway/types/setup/pipelines/$pip.yml"
   check "$pip carries version $want" 'grep -qxF "version: \"$want\"" "$f"' "$(grep '^version:' "$f")"
