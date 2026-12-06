@@ -1,6 +1,6 @@
 # Written by /spoolway-companion:spoolway-types from the spoolway-companion plugin at the revision below; do not edit by hand.
 plugin spoolway-companion
-revision d9ec7e5eea640b989dc05479f25d62c87abd3c23
+revision 1e7982adb416f5f137091eb0f0640284ec0a464d
 100644 c4d5f6d58c48b37bfdcdda0583e29a8fa1a8228daede3c07ff036c195deba4b2	.spoolway/pipelines/developing-pi.yml
 100644 35e3e87a5c91e49605a00fcca796972cb65eb91bdc2c5d26b6161c5a9766e68c	.spoolway/pipelines/developing-sonnet-review.yml
 100644 3a7823fae6871226243ef08844744fdae6141a7d135c91cb94996c3990af41bc	.spoolway/pipelines/developing.yml
@@ -10,7 +10,7 @@ revision d9ec7e5eea640b989dc05479f25d62c87abd3c23
 100644 1a2fbdd0e49e439f34340f40d956b2786d0a17396d6d84465aae6935538f34a2	.spoolway/prompts/developing-implement/PROMPT.md
 100644 3feaae89fcf04b44b8144c836aa570bbd689a5f7efcfdcafcfa85515d331e029	.spoolway/prompts/developing-report/PROMPT.md
 100644 ee83c9e0fb383c849a071e343643d49f4678b6d67c593e16df6c0acc038f8aed	.spoolway/prompts/developing-review/PROMPT.md
-100644 a6fecd550a98f22699ede709bb1f4aefc0ddfc63dcca31aa7872fff58ffaecae	.spoolway/prompts/developing-unblock/PROMPT.md
+100644 6ba50351cd40bca974c50b89f23f6a4dac8990fdbc930fc4de1fc6fbf7cea3f6	.spoolway/prompts/developing-unblock/PROMPT.md
 100644 6664e6c9d6e496b4af5b82c85186a12444864e80911f557edbd8ed9b9f659cb5	.spoolway/prompts/materializing-document/PROMPT.md
 100644 e2012c439d2da901a9f1bce0aa0a044ad6420e4bdb97d5fd222843af69693550	.spoolway/prompts/materializing-grill/PROMPT.md
 100644 9c47f88ba9a58ff2d5146df6768c438ea2517662124bee693fcfc6ceb0c49f93	.spoolway/prompts/materializing-recall/PROMPT.md
