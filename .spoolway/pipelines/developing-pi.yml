@@ -4,7 +4,7 @@
 # compares like with like. A variant is a separate pipeline file. Run parameters live in the task
 # document, never here.
 
-version: "2.2"
+version: "2.3"
 
 task_template: developing
 

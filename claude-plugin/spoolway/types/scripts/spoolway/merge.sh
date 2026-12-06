@@ -47,6 +47,11 @@
 # touched; found closed, it blocks and is not reopened. A spec is an issue that has sub-issues,
 # read live from GitHub, the way `materializing-tickets` links a ticket under its spec.
 #
+# Once a ticket is closed, its run reports close in chain with it: every `run-report` issue the
+# ticket's `Origin` lists cite is closed `completed` when every issue citing it in an `Origin` list
+# is closed, and gets a "partly corrected" comment, staying open, when one is not (see
+# `close_run_reports`).
+#
 # `on_fail: repin` is for the pin-lines conflict alone. Every other non-zero exit blocks: an exit
 # that has not reported a block (an ENVIRONMENT exit, `exit 64`, a `set -e` abort on a `gh` outage)
 # reports one from an EXIT trap before the process ends. A task that is not on `merge` reports
@@ -644,6 +649,105 @@ fi
 merged_text=$(printf '%s, ' "${merged_urls[@]}" 2> /dev/null || true)
 merged_text=${merged_text%, }
 
+# origin_urls: reads one or more `gh issue view --json body,comments` documents' worth of JSON on
+# stdin and prints every issue URL an `Origin` list cites, one per line. An `Origin` list is the
+# bullet lines that follow a line starting `Origin` and ending in a colon, in the body and in each
+# comment; it ends at the first line that is not a bullet. Only a bare issue URL counts: a
+# `#issuecomment-` URL (a digest finding) is ignored.
+origin_urls() {
+  jq -r '(.body // ""), "", (.comments[]? | (.body // ""), "")' | tr -d '\r' | awk '
+    /^Origin.*:[ \t]*$/ { on = 1; next }
+    on && /^- https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/[0-9]+[ \t]*$/ { sub(/[ \t]+$/, ""); print substr($0, 3); next }
+    on && /^- / { next }
+    { on = 0 }'
+}
+
+# close_run_reports <ticket>: the ticket is closed. Every `run-report` issue its `Origin` lists cite
+# is closed `completed` when every issue citing it in an `Origin` list is closed, with the same
+# labels removed as the ticket and `run-report` kept; with one still open it gets a "partly
+# corrected" comment and stays open. The issues citing a report are the sources of its
+# `cross-referenced` timeline events, read live in whatever repository they live; one that cannot be
+# read counts as open. A report that cannot be read, or that is not labelled `run-report`, is left
+# alone. A report that cannot be closed blocks, naming it.
+close_run_reports() {
+  local ticket=$1 info report rinfo repo n sources src sinfo state rlabel comment
+  local reports citing open_targets closed_text open_text label
+  if ! info=$(gh issue view "$ticket" --json body,comments 2> /dev/null); then
+    refuse "$ticket was closed, but its Origin lists could not be read, so its run reports were not closed"
+  fi
+  reports=$(printf '%s' "$info" | origin_urls | sort -u)
+  for report in $reports; do
+    [ "$report" != "$ticket" ] || continue
+    if ! rinfo=$(gh issue view "$report" --json state,labels,body,comments 2> /dev/null); then
+      echo "merge: $report, cited by the Origin of $ticket, could not be read; left alone"
+      continue
+    fi
+    if ! printf '%s' "$rinfo" | jq -e 'any(.labels[]?; .name == "run-report")' > /dev/null 2>&1; then
+      echo "merge: $report is not labelled run-report; left alone"
+      continue
+    fi
+    state=$(printf '%s' "$rinfo" | jq -r '.state // empty')
+    if [ "$state" != OPEN ]; then
+      echo "merge: run report $report is already ${state:-unreadable}"
+      continue
+    fi
+    rlabel=$(printf '%s' "$rinfo" | jq -r '.labels[]?.name // empty')
+
+    citing=("$ticket") open_targets=()
+    repo=$(issue_repo "$report")
+    n=$(issue_number "$report")
+    if sources=$(gh api "repos/$repo/issues/$n/timeline" --paginate \
+      --jq '.[] | select(.event == "cross-referenced") | .source.issue | select(. != null and .pull_request == null) | .html_url' 2> /dev/null); then
+      while IFS= read -r src; do
+        [ -n "$src" ] || continue
+        [ "$src" != "$ticket" ] && [ "$src" != "$report" ] || continue
+        issue_url "$src" || continue
+        if ! sinfo=$(gh issue view "$src" --json state,body,comments 2> /dev/null); then
+          open_targets+=("$src (could not be read)")
+          continue
+        fi
+        printf '%s' "$sinfo" | origin_urls | grep -qxF "$report" || continue
+        if [ "$(printf '%s' "$sinfo" | jq -r '.state // empty')" = CLOSED ]; then
+          citing+=("$src")
+        else
+          open_targets+=("$src")
+        fi
+      done < <(printf '%s\n' "$sources" | sort -u)
+    else
+      open_targets+=("its cross-references (could not be read)")
+    fi
+
+    if [ "${#open_targets[@]}" -gt 0 ]; then
+      open_text=$(printf '%s, ' "${open_targets[@]}")
+      comment="**spoolway:** partly corrected by $ticket; still open on ${open_text%, }."
+      if printf '%s' "$rinfo" | jq -e --arg c "$comment" 'any(.comments[]?; .body == $c)' > /dev/null 2>&1; then
+        echo "merge: run report $report already carries the partly-corrected comment for $ticket"
+        continue
+      fi
+      gh issue comment "$report" --body "$comment" > /dev/null \
+        || refuse "$ticket was closed, but the run report $report could not take its partly-corrected comment"
+      echo "merge: left run report $report open: $comment"
+      continue
+    fi
+
+    closed_text=$(printf '%s, ' "${citing[@]}")
+    comment="**spoolway:** corrected by ${closed_text%, }, merged in ${merged_text:-no pull request of this repository}."
+    gh issue comment "$report" --body "$comment" > /dev/null \
+      || refuse "could not comment on the run report $report; it was not closed"
+    gh issue close "$report" --reason completed > /dev/null \
+      || refuse "could not close the run report $report, cited by $ticket"
+    for label in "${close_labels[@]}"; do
+      printf '%s\n' "$rlabel" | grep -qxF "$label" || continue
+      gh issue edit "$report" --remove-label "$label" > /dev/null \
+        || refuse "the run report $report was closed, but the label \`$label\` could not be removed"
+    done
+    if [ "$(gh issue view "$report" --json state --jq '.state // empty' 2> /dev/null || true)" != CLOSED ]; then
+      refuse "the run report $report did not read back as closed"
+    fi
+    echo "merge: closed run report $report: $comment"
+  done
+}
+
 # --- The tickets, closed ------------------------------------------------------------------------
 
 for file in "${chain_files[@]}"; do
@@ -652,6 +756,7 @@ for file in "${chain_files[@]}"; do
   ticket_gate
   if [ "$issue_state" = CLOSED ]; then
     echo "merge: $ticket is already closed"
+    close_run_reports "$ticket"
     continue
   fi
   if [ "$must_stay" = 1 ]; then
@@ -668,6 +773,7 @@ for file in "${chain_files[@]}"; do
   fi
   if [ "$issue_state" = CLOSED ]; then
     echo "merge: $ticket was closed by the workflow"
+    close_run_reports "$ticket"
     continue
   fi
 
@@ -685,6 +791,7 @@ for file in "${chain_files[@]}"; do
     refuse "$ticket did not read back as closed"
   fi
   echo "merge: closed $ticket: $comment"
+  close_run_reports "$ticket"
 done
 
 echo "merge: every pull request of the chain is merged${merged_text:+ ($merged_text)}; every ticket that closes did"
