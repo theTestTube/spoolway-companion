@@ -61,7 +61,7 @@ clearing it. This task only: the rest of the run is not yours.
 5. Your pass sends the task on: past an agent step that stopped, back through a command step
    that stopped. Choose where it goes:
    - stopped on `review`: name `review` as the next step. You never stand in for the review;
-   - stopped on `ci`, or on `dod` after a code fix, once it is pushed: name `ci` as the next step (`--stage ci`). Never pass with
+   - stopped on `ci`, or on `dod` after a code fix, once it is pushed: name `ci` as the next step. Never pass with
      no step named: that sends the task past `dod` to `signals`;
    - stopped on `merge` after a code fix, once it is pushed: name `ci` as the next step, the same
      way, so `ci` → `dod` → `merge` runs again. Stopped on `merge` for anything else: the task
