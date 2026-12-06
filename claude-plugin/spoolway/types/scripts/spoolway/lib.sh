@@ -104,6 +104,16 @@ task_starts_from() {
   return 0
 }
 
+# task_origin_base <task-file>: the branch whose `origin/` ref a task's pull request is merged
+# with when it conflicts: the branch the task was cut from (`starts_from`), else its `base`. The
+# `merge` step classifies a conflict against this ref and the `pin` step merges it, so the two
+# read it here and nowhere else.
+task_origin_base() {
+  local from
+  from=$(task_starts_from "$1") || return $?
+  echo "${from:-$(task_base "$1")}"
+}
+
 # task_unchanged <root> <task-file>: succeeds when the task's worktree holds nothing to open a
 # pull request for: nothing uncommitted and no difference from the branch the task was cut from.
 # `spoolway stack` fails on exactly that, which is how a task that changed only its extra
@@ -439,10 +449,16 @@ own_step() {
 # is merged or closed, or still a draft, is never read as green. stale means the pull request's head
 # is not the commit <dir> is on, so its checks are not those of this work and are not read. The
 # `ci` step waits on everything but red and conflicting; the `merge` step waits only on pending and
-# stale, and blocks on the rest.
+# stale, and blocks on the rest. A fourth argument, a branch, reads the local head from that
+# branch's ref in <dir> instead of from <dir>'s HEAD, for a pull request whose worktree is gone or
+# was never here: a branch with no local ref has nothing to compare, so it is never stale.
 check_target() {
-  local dir=$2 url=$3 info json head local_head mergeable merge_state pr_state is_draft
-  local_head=$(git -C "$dir" rev-parse HEAD 2> /dev/null || true)
+  local dir=$2 url=$3 branch=${4:-} info json head local_head mergeable merge_state pr_state is_draft
+  if [ -n "$branch" ]; then
+    local_head=$(git -C "$dir" rev-parse -q --verify "refs/heads/$branch" 2> /dev/null || true)
+  else
+    local_head=$(git -C "$dir" rev-parse HEAD 2> /dev/null || true)
+  fi
   info=$(cd "$dir" && gh pr view "$url" --json headRefOid,mergeable,mergeStateStatus,state,isDraft 2> /dev/null || true)
   head=$(printf '%s' "$info" | jq -r '.headRefOid // empty' 2> /dev/null || true)
   mergeable=$(printf '%s' "$info" | jq -r '.mergeable // empty' 2> /dev/null || true)
@@ -450,6 +466,7 @@ check_target() {
   pr_state=$(printf '%s' "$info" | jq -r '.state // empty' 2> /dev/null || true)
   is_draft=$(printf '%s' "$info" | jq -r '.isDraft // empty' 2> /dev/null || true)
   target_head=$head
+  if [ -n "$branch" ] && [ -z "$local_head" ]; then local_head=$head; fi
   if [ "$head" != "$local_head" ]; then
     state=stale detail="  pull request head ${head:-unknown}, worktree ${local_head:-unknown}"
     return

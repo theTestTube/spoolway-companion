@@ -693,6 +693,189 @@ run_merge
 check "a task that is not on merge is refused and reports nothing" \
   '[ $rc -eq 64 ] && [ ! -s "$REPORTS" ] && ! grep -q "report" "$CALLS"' "rc=$rc reports=$(cat "$REPORTS") calls=$(cat "$CALLS")"
 
+# --- 10e. The whole chain is checked, lower pull requests and extras without worktrees ---------
+
+# chain_app <name> <lowerdraft>: dep (lower) and t1 (top) both own a pull request in the app. The
+# lower branch exists as a ref only: no worktree of it is read.
+chain_app() {
+  setup "$1"
+  git -C "$app" checkout -q -b task/dep
+  app_commit "feat: the lower change"
+  lower_head=$(app_head)
+  git -C "$app" checkout -q -b task/t1
+  app_commit "feat: the top change"
+  make_task merge dep
+  make_task merge t1 "depends_on: [dep]"
+  lowerurl=https://github.com/o/app/pull/61
+  topurl=https://github.com/o/app/pull/62
+  pr_open "$app" task/dep "$lowerurl"
+  pr_open "$app" task/t1 "$topurl"
+  pr_json "$topurl" "$(app_head)"
+  pr_checks "$topurl" '[{"name":"Gates","bucket":"pass","link":"https://ci/62"}]'
+  pr_checks "$lowerurl" '[{"name":"Gates","bucket":"pass","link":"https://ci/61"}]'
+}
+
+chain_app lower-draft
+pr_json "$lowerurl" "$lower_head" MERGEABLE OPEN true
+run_merge
+check "a lower chain pull request that is a draft blocks with nothing merged" \
+  '[ $rc -ne 0 ] && [ ! -s "$MERGES" ] && grep -q "draft" "$REPORTS" && grep -q "$lowerurl" "$REPORTS"' "rc=$rc merges=$(cat "$MERGES") reports=$(cat "$REPORTS")"
+
+chain_app lower-red
+pr_json "$lowerurl" "$lower_head"
+pr_checks "$lowerurl" '[{"name":"Gates","bucket":"fail","link":"https://ci/61"}]'
+run_merge
+check "a lower chain pull request with a red check blocks with nothing merged" \
+  '[ $rc -ne 0 ] && [ ! -s "$MERGES" ] && grep -q "failing checks" "$REPORTS"' "rc=$rc merges=$(cat "$MERGES") reports=$(cat "$REPORTS")"
+
+chain_app lower-closed
+pr_json "$lowerurl" "$lower_head" MERGEABLE CLOSED
+rm -f "$STATE"/pr-*-open-task-dep
+pr_closed_marker="$STATE/pr-$(printf '%s' "$app" | tr '/:' '__')-closed-task-dep"
+printf '%s' "$lowerurl" > "$pr_closed_marker"
+run_merge
+check "a lower chain pull request that is closed blocks with nothing merged" \
+  '[ $rc -ne 0 ] && [ ! -s "$MERGES" ] && grep -q "not open" "$REPORTS"' "rc=$rc merges=$(cat "$MERGES") reports=$(cat "$REPORTS")"
+
+chain_app lower-conflicting
+pr_json "$lowerurl" "$lower_head" CONFLICTING
+run_merge
+check "a lower chain pull request that conflicts blocks, and does not route to repin" \
+  '[ $rc -ne 0 ] && [ ! -s "$MERGES" ] && grep -q "CONFLICTING" "$REPORTS"' "rc=$rc merges=$(cat "$MERGES") reports=$(cat "$REPORTS")"
+
+chain_app lower-pending
+pr_json "$lowerurl" "$lower_head"
+pr_checks "$lowerurl" '[{"name":"Gates","bucket":"pending","link":"https://ci/61"}]'
+run_merge
+check "a lower chain pull request still pending is waited on, nothing merged" \
+  '[ $rc -ne 0 ] && [ ! -s "$MERGES" ] && grep -q "not clear" "$REPORTS"' "rc=$rc merges=$(cat "$MERGES") reports=$(cat "$REPORTS")"
+
+chain_app lower-stale
+pr_json "$lowerurl" "0000000000000000000000000000000000000000"
+run_merge
+check "a lower chain pull request not on its branch's head is waited on, nothing merged" \
+  '[ $rc -ne 0 ] && [ ! -s "$MERGES" ] && grep -q "not clear" "$REPORTS"' "rc=$rc merges=$(cat "$MERGES") reports=$(cat "$REPORTS")"
+
+chain_app lower-green
+pr_json "$lowerurl" "$lower_head"
+run_merge
+check "a green lower pull request passes, and only the top pull request is merged" \
+  '[ $rc -eq 0 ] && [ "$(wc -l < "$MERGES")" -eq 1 ] && grep -q "^$topurl " "$MERGES"' "rc=$rc merges=$(cat "$MERGES") $(cat "$work/err")"
+
+# A lower task's extra pull request is found from the extra repository's main checkout, its
+# worktree being gone.
+setup chain-extra-gone
+root="$work/chain-extra-gone"
+new_repo "$root/lib"
+printf 'o/lib' > "$root/lib/.repo"
+for id in dep t1; do
+  git -C "$root/lib" worktree add -q -b task/$id "$root/wt/lib/task-$id" develop
+  printf '%s\n' "$id" >> "$root/wt/lib/task-$id/lib.txt"
+  git -C "$root/wt/lib/task-$id" add -A
+  git -C "$root/wt/lib/task-$id" commit -q -m "feat: $id"
+done
+printf 'EXTRA_REPOS="lib"\nEXTRA_WORKTREE_ROOT=%s/wt\n' "$root" > "$app/.spoolway/companion.env"
+make_task merge dep "repos: [app, lib]"
+make_task merge t1 "repos: [app, lib]" "depends_on: [dep]"
+git -C "$app" checkout -q -b task/t1
+app_commit "feat: top app"
+depurl=https://github.com/o/lib/pull/72
+topurl=https://github.com/o/lib/pull/73
+appurl=https://github.com/o/app/pull/74
+pr_open "$root/lib" task/dep "$depurl"
+pr_json "$depurl" "$(git -C "$root/lib" rev-parse refs/heads/task/dep)"
+pr_checks "$depurl" '[{"name":"Gates","bucket":"pass","link":"https://ci/72"}]'
+pr_open "$root/wt/lib/task-t1" task/t1 "$topurl"
+pr_json "$topurl" "$(git -C "$root/wt/lib/task-t1" rev-parse HEAD)"
+pr_checks "$topurl" '[{"name":"Gates","bucket":"pass","link":"https://ci/73"}]'
+pr_open "$app" task/t1 "$appurl"
+pr_json "$appurl" "$(app_head)"
+pr_checks "$appurl" '[{"name":"Gates","bucket":"pass","link":"https://ci/74"}]'
+git -C "$root/lib" worktree remove --force "$root/wt/lib/task-dep"
+git -C "$root/lib" branch -q -D task/dep
+run_merge
+check "a lower task's extra pull request is found with its worktree removed" \
+  '[ $rc -eq 0 ] && [ "$(cut -d" " -f1 "$MERGES" | tr "\n" " ")" = "$depurl $topurl $appurl " ]' "rc=$rc merges=$(cat "$MERGES") $(cat "$work/out" "$work/err")"
+check "that lookup runs from the extra repository's main checkout" \
+  'grep -qF "gh pr list --head task/dep --state open --json url --jq .[0].url // empty (in $root/lib)" "$CALLS"' "$(grep 'pr list' "$CALLS")"
+
+# A lower task whose extra repository it left unchanged: no pull request, and extra-cleanup has
+# deleted its local branch while extra-handover never pushed one. It changes nothing; the rest merges.
+setup chain-extra-unchanged
+root="$work/chain-extra-unchanged"
+new_repo "$root/lib"
+printf 'o/lib' > "$root/lib/.repo"
+printf 'EXTRA_REPOS="lib"\nEXTRA_WORKTREE_ROOT=%s/wt\n' "$root" > "$app/.spoolway/companion.env"
+make_task merge dep "repos: [app, lib]"
+make_task merge t1 "repos: [app]" "depends_on: [dep]"
+git -C "$app" checkout -q -b task/dep
+app_commit "feat: lower app"
+git -C "$app" checkout -q -b task/t1
+app_commit "feat: top app"
+appurl=https://github.com/o/app/pull/76
+pr_open "$app" task/t1 "$appurl"
+pr_json "$appurl" "$(app_head)"
+pr_checks "$appurl" '[{"name":"Gates","bucket":"pass","link":"https://ci/76"}]'
+run_merge
+check "a lower extra with no pull request and no branch anywhere changes nothing, and the rest merges" \
+  '[ $rc -eq 0 ] && grep -q "changes nothing" "$work/out" && grep -q "^$appurl " "$MERGES"' "rc=$rc merges=$(cat "$MERGES") $(cat "$work/out" "$work/err")"
+
+# A lower extra whose pull request was closed unmerged and whose branch was deleted is dropped
+# work, not an unchanged repository: it blocks with nothing merged.
+setup chain-extra-closed
+root="$work/chain-extra-closed"
+new_repo "$root/lib"
+printf 'o/lib' > "$root/lib/.repo"
+printf 'EXTRA_REPOS="lib"\nEXTRA_WORKTREE_ROOT=%s/wt\n' "$root" > "$app/.spoolway/companion.env"
+make_task merge dep "repos: [app, lib]"
+make_task merge t1 "repos: [app]" "depends_on: [dep]"
+git -C "$app" checkout -q -b task/dep
+app_commit "feat: lower app"
+git -C "$app" checkout -q -b task/t1
+app_commit "feat: top app"
+depurl=https://github.com/o/lib/pull/77
+appurl=https://github.com/o/app/pull/78
+printf '%s' "$depurl" > "$STATE/pr-$(printf '%s' "$root/lib" | tr '/:' '__')-closed-task-dep"
+pr_json "$depurl" "0000000000000000000000000000000000000000" MERGEABLE CLOSED
+pr_open "$app" task/t1 "$appurl"
+pr_json "$appurl" "$(app_head)"
+pr_checks "$appurl" '[{"name":"Gates","bucket":"pass","link":"https://ci/78"}]'
+run_merge
+check "a lower extra pull request closed unmerged with its branch gone blocks, nothing merged" \
+  '[ $rc -ne 0 ] && [ ! -s "$MERGES" ] && grep -q "not open" "$REPORTS"' "rc=$rc merges=$(cat "$MERGES") reports=$(cat "$REPORTS") $(cat "$work/out" "$work/err")"
+
+# --- 10f. A conflict is classified against the ref repin merges ---------------------------------
+
+setup starts-from
+mkdir -p "$app/pages"
+printf -- '---\nverified_commit: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nverified: 2026-01-01\n---\n\nCites `file.txt`.\n' > "$app/pages/page.md"
+git -C "$app" add -A && git -C "$app" commit -q -m "docs(pages): add"
+git -C "$app" push -q origin develop
+# The parent branch moves the pin; develop does not.
+git -C "$app" checkout -q -b task/parent
+printf -- '---\nverified_commit: cccccccccccccccccccccccccccccccccccccccc\nverified: 2026-02-02\n---\n\nCites `file.txt`.\n' > "$app/pages/page.md"
+git -C "$app" commit -qam "docs(pages): move"
+git -C "$app" push -q origin task/parent
+git -C "$app" checkout -q -b task/t1 develop
+printf -- '---\nverified_commit: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\nverified: 2026-03-03\n---\n\nCites `file.txt`.\n' > "$app/pages/page.md"
+printf 'change\n' >> "$app/file.txt"
+printf 'PAGES_DIR=pages\nPAGES_GATE=bash gate.sh\n' > "$app/.spoolway/companion.env"
+printf '#!/bin/sh\necho === GREEN\nexit 0\n' > "$app/gate.sh"
+chmod +x "$app/gate.sh"
+git -C "$app" add -A && git -C "$app" commit -q -m "feat: the change"
+make_task merge t1 "starts_from: task/parent"
+url=https://github.com/o/app/pull/81
+pr_open "$app" task/t1 "$url"
+pr_json "$url" "$(app_head)" CONFLICTING
+pr_checks "$url" '[{"name":"Gates","bucket":"pass","link":"https://ci/81"}]'
+run_merge
+check "with starts_from set, a pin-lines conflict against that branch routes to repin" \
+  '[ $rc -ne 0 ] && [ ! -s "$REPORTS" ] && grep -q "origin/task/parent" "$work/err" && grep -q "repin" "$work/err"' "rc=$rc reports=$(cat "$REPORTS") err=$(cat "$work/err")"
+make_task repin t1 "starts_from: task/parent"
+run_pin
+check "and repin merges that same ref, so the conflict is resolved" \
+  '[ $rc -eq 0 ] && grep -q "merged origin/task/parent" "$work/out"' "rc=$rc $(cat "$work/out" "$work/err")"
+
 # --- 11. The merged labels equal the workflow's list ------------------------------------------
 
 merge_labels=$(sed -n 's/^close_labels=(\(.*\))$/\1/p' "$shipped/merge.sh")
