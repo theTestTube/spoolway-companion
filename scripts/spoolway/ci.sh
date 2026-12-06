@@ -12,7 +12,11 @@
 #   block classifies the conflict with `git merge-tree`: when only the pages' `verified_commit:`/
 #   `verified:` lines conflict it says to resume at `pin`, and names a person otherwise. A
 #   `mergeable` of UNKNOWN (GitHub has not computed it yet) is not yet a pass; the step keeps
-#   waiting, as it does for BEHIND, BLOCKED and DRAFT.
+#   waiting, as it does for BEHIND and BLOCKED.
+#   a pull request that is closed or merged, or still a draft, fails at once, naming the state and
+#   the pull request, with no wait: `handover` never opens a draft, so a draft or a closed pull
+#   request is a person's doing and no wait changes it. A person reopens it or marks it ready for
+#   review, then resumes.
 #   a pull request whose head is not the commit its worktree is on is not read: `pin` and the
 #   unblocker push right before this step, and GitHub may still show the previous head with its
 #   green checks. The wait covers it; at the limit the step fails naming both commits.
@@ -60,7 +64,8 @@ base_ref="origin/$base_branch"
 targets=()
 
 # check_target is in lib.sh, shared with the `merge` step: it sets `state`, `detail` and
-# `target_head`. The `ci` step waits on every state but red and conflicting.
+# `target_head`. The `ci` step waits only on pending, none and stale; it fails at once on red,
+# conflicting, closed and draft.
 
 if [ -n "${SPOOLWAY_TASK_FILE:-}" ] && [ -f "$SPOOLWAY_TASK_FILE" ] && task_unchanged "$root" "$SPOOLWAY_TASK_FILE"; then
   echo "ci: nothing changed in this repository, so no pull request was opened here; passing at once"
@@ -113,6 +118,10 @@ while true; do
       conflicting)
         echo "ci: the $label is CONFLICTING, $url:" >&2
         conflict_message "$dir"
+        failed=1 ;;
+      closed|draft)
+        echo "ci: the $label is $state, $url:" >&2
+        printf '%s\n' "$detail" >&2
         failed=1 ;;
       green) ;;
       *) all_green=
