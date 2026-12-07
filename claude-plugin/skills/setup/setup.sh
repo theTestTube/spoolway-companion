@@ -7,7 +7,8 @@
 #   setup.sh apply <answers> [<consumer>]    add what is missing, on a branch, uncommitted
 #   setup.sh labels <owner/repo> [--create]  the spoolway:* labels the repository lacks
 #   setup.sh bump [<consumer>]               update the companion's install, retake what it ships in a
-#                                            checkout and branch of its own, and commit it there
+#                                            checkout and branch of its own, and commit it there;
+#                                            a retake that moves only the lock's revision is no bump
 #   setup.sh pages <checkout>                the pages the consumer's stale-pages gate calls red there
 #   setup.sh pin-pages <checkout> <slug>...  move those pages' pins to the checkout's HEAD, one commit
 #   setup.sh bump-pr <checkout>              push the bump's branch and open its pull request, once green
@@ -805,6 +806,15 @@ bump() {
   if [ -z "$(git -C "$wt" status --porcelain)" ]; then
     git -C "$origin" worktree remove --force "$wt"
     say "nothing changed: no branch, no pull request; $SETTINGS was not touched; restart Claude Code to load ${rev:0:12}"
+    return 0
+  fi
+  # A retake that moves only the lock's revision line ships nothing new: committing it would only
+  # make another commit for every consumer, the companion included, to bump to. pin-drift counts
+  # the install as matching the lock by those same hash lines.
+  if [ "$(git -C "$wt" status --porcelain)" = " M $LOCK" ] \
+    && cmp -s <(git -C "$wt" show "HEAD:$LOCK" | grep -v '^revision ') <(grep -v '^revision ' "$wt/$LOCK"); then
+    git -C "$origin" worktree remove --force "$wt"
+    say "nothing to bump: the plugin's types are unchanged; the retake at ${rev:0:12} would move only the revision in $LOCK. No branch, no pull request; $SETTINGS was not touched; restart Claude Code to load ${rev:0:12}"
     return 0
   fi
   git -C "$wt" switch -q -c "$branch"

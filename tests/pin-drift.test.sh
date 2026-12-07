@@ -198,6 +198,58 @@ printf 'plugin spoolway-companion\nrevision %s\n' "$LOCK_SHA" >"$bump/.spoolway/
 run pre-tool-use "$(write_input Write "$bump/.wiki/concepts/a.md")"; denied "bump checkout: a lock that disagrees with the install is still denied"
 rm -rf "$project/.git"
 
+# 10b. Drift by content: an install whose types.manifest ships what the lock holds matches, whatever
+# its commit. installPath points at a copy carrying spoolway/types.manifest.
+H1=1111111111111111111111111111111111111111111111111111111111111111
+H2=2222222222222222222222222222222222222222222222222222222222222222
+H3=3333333333333333333333333333333333333333333333333333333333333333
+content_setup() { # content_setup <name>: a lock of two hash lines, an install at OTHER_SHA shipping three
+  setup "$1"
+  printf '# Written by /spoolway-companion:spoolway-types\nplugin spoolway-companion\nrevision %s\n100644 %s\t.spoolway/pipelines/dev.yml\n100755 %s\tscripts/spoolway/lib.sh\n' \
+    "$LOCK_SHA" "$H1" "$H2" >"$project/.spoolway/plugin.lock"
+  install_dir="$work/$1/install"
+  mkdir -p "$install_dir/spoolway"
+  printf '100644 %s\t.spoolway/pipelines/dev.yml\n100644 %s\t.spoolway/pipelines/other.yml\n100755 %s\tscripts/spoolway/lib.sh\n' \
+    "$H1" "$H3" "$H2" >"$install_dir/spoolway/types.manifest"
+  installed "\"$OTHER_SHA\"" ".plugins[\"$ID\"][0].installPath = \"$install_dir\""
+}
+subset() { printf '# taken here\n\n  .spoolway/pipelines/dev.yml \nscripts/spoolway/lib.sh\n' >"$project/.spoolway/types.subset"; }
+
+content_setup content-equal
+subset
+run session-start; expect_silent "content: another sha whose types.manifest equals the lock (through types.subset) is a match"
+run pre-tool-use "$(write_input Write "$project/.wiki/concepts/a.md")"; expect_silent "content: equal types, Write under .wiki/ passes"
+rm "$project/.spoolway/types.subset"
+run session-start
+expect_jq "content: without types.subset every shipped path counts, so a path the lock lacks is drift and is named" \
+  '.systemMessage | contains("installed 111111111111") and contains(".spoolway/pipelines/other.yml") and (contains("scripts/spoolway/lib.sh") | not)'
+
+content_setup content-changed
+subset
+sed -i "s/$H2/$H3/" "$install_dir/spoolway/types.manifest"
+run session-start
+expect_jq "content: one changed hash is drift, and the message names that path alone" \
+  '.systemMessage | contains("scripts/spoolway/lib.sh") and (contains(".spoolway/pipelines/dev.yml") | not) and contains("plugin.lock holds 6d82bbc6b8dc")'
+run pre-tool-use "$(write_input Write "$project/.wiki/concepts/a.md")"; denied "content: changed types, Write under .wiki/ is denied"
+sed -i "s/^100755 $H3/100644 $H2/" "$install_dir/spoolway/types.manifest"
+run session-start; expect_jq "content: a changed mode is drift too" '.systemMessage | contains("scripts/spoolway/lib.sh")'
+
+content_setup content-nomanifest
+subset
+rm "$install_dir/spoolway/types.manifest"
+run session-start
+expect_jq "content: no readable types.manifest falls back to the sha, never a silent match" \
+  '.systemMessage | contains("installed 111111111111") and contains("by gitCommitSha")'
+installed null ".plugins[\"$ID\"][0].installPath = \"$install_dir\""
+run session-start; expect_jq "content: no manifest and no sha cannot decide" '(.systemMessage | contains("cannot decide")) and .hookSpecificOutput == null'
+
+content_setup content-emptylock
+printf 'plugin spoolway-companion\nrevision %s\n' "$LOCK_SHA" >"$project/.spoolway/plugin.lock"
+: >"$install_dir/spoolway/types.manifest"
+run session-start
+expect_jq "content: a lock with no hash lines and an empty manifest are no match by content; the sha decides" \
+  '.systemMessage | contains("by gitCommitSha")'
+
 # 11. Never blocks: broken inputs still exit 0.
 setup broken
 printf '{not json' >"$config/plugins/installed_plugins.json"

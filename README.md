@@ -138,7 +138,12 @@ as `scripts/spoolway/lane-env.sh` for a prompt or a script to source. Run the te
 `claude-plugin/hooks/pin-drift` compares the installed commit of `spoolway-companion`
 (`gitCommitSha` of its user-scope record in `$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json`)
 with the `revision` in the project's `.spoolway/plugin.lock`. It reads nothing from
-`.claude/settings.json`. When the record is absent or lacks `gitCommitSha`, it falls back to the
+`.claude/settings.json`. Drift is judged by what the plugin ships: another commit still matches
+when the install's `spoolway/types.manifest`, cut to `.spoolway/types.subset` as `types.sh write`
+cuts it, holds the same hash lines as the lock, so a commit that changes no type the project
+takes (a bump's own merge) does not ask for another bump. A differing line is drift, and the
+message names its paths. Without a readable manifest the commit decides: when the record is absent
+or lacks `gitCommitSha`, it falls back to the
 version in `claude plugin list --json`, which for a version-less plugin reports `<sha12>[-suffix]`.
 If neither source can decide, the hook says so. A project with no lock, or a lock of another
 plugin, has nothing to compare and the hook stays silent.
