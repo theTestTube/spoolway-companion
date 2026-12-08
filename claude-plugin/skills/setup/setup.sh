@@ -7,7 +7,8 @@
 #   setup.sh apply <answers> [<consumer>]    add what is missing, on a branch, uncommitted
 #   setup.sh labels <owner/repo> [--create]  the spoolway:* labels the repository lacks
 #   setup.sh bump [<consumer>]               update the companion's install, retake what it ships in a
-#                                            checkout and branch of its own, and commit it there
+#                                            checkout and branch of its own, and commit it there;
+#                                            a retake that moves only the lock's revision is no bump
 #   setup.sh pages <checkout>                the pages the consumer's stale-pages gate calls red there
 #   setup.sh pin-pages <checkout> <slug>...  move those pages' pins to the checkout's HEAD, one commit
 #   setup.sh bump-pr <checkout>              push the bump's branch and open its pull request, once green
@@ -396,15 +397,37 @@ install_plugin() {
   return 1
 }
 
+# same_types <plugin root>: the consumer's lock holds the very hash lines the install's
+# types.manifest ships, cut to .spoolway/types.subset as types.sh write cuts it: a retake would
+# move only the lock's revision. The pin-drift hook calls the install matching by the same rule.
+same_types() {
+  local manifest=$1/spoolway/types.manifest subset=$consumer/.spoolway/types.subset shipped locked
+  [ -r "$manifest" ] && [ -f "$consumer/$LOCK" ] || return 1
+  locked=$(grep -E '^[0-9]{6} ' "$consumer/$LOCK" | LC_ALL=C sort -u) || return 1
+  shipped=$(grep -E '^[0-9]{6} ' "$manifest") || return 1
+  if [ -f "$subset" ]; then
+    shipped=$(awk -F'\t' 'NR == FNR { keep[$0] = 1; next } $2 in keep' \
+      <({ grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$subset" || true; } | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//') - <<< "$shipped")
+  fi
+  [ "$(LC_ALL=C sort -u <<< "$shipped")" = "$locked" ]
+}
+
+types_same=0
 take_types() {
   local old root lock_rev rev
+  types_same=0
   old=$(old_plugin)
   if [ -n "$old" ]; then note "kept the types: they belong to the $old plugin; its cut-over is its own work, so plugin.lock and its gate are untouched"; return; fi
   rev=$(record "$PLUGIN@$MARKETPLACE" gitCommitSha)
   lock_rev=$( [ -f "$consumer/$LOCK" ] && sed -n 's/^revision //p' "$consumer/$LOCK" | head -n 1 || true)
   if [ -n "$rev" ] && [ "$lock_rev" = "$rev" ]; then note "kept the types: $LOCK is at ${rev:0:12}"; return; fi
-  if [ $dry = 1 ]; then act "write the types at ${rev:0:12} through types.sh write"; return; fi
   root=$(record "$PLUGIN@$MARKETPLACE" installPath)
+  if [ -n "$root" ] && same_types "$root"; then
+    types_same=1
+    note "kept the types: the plugin's types are unchanged at ${rev:0:12}, so $LOCK stays at ${lock_rev:0:12}"
+    return
+  fi
+  if [ $dry = 1 ]; then act "write the types at ${rev:0:12} through types.sh write"; return; fi
   [ -n "$root" ] && [ -x "$root/spoolway/types.sh" ] || { note "to do: no installed $PLUGIN; install it, restart, and run /$PLUGIN:spoolway-types"; return; }
   act "took the types:"
   bash "$root/spoolway/types.sh" write "$consumer"
@@ -804,7 +827,13 @@ bump() {
   done
   if [ -z "$(git -C "$wt" status --porcelain)" ]; then
     git -C "$origin" worktree remove --force "$wt"
-    say "nothing changed: no branch, no pull request; $SETTINGS was not touched; restart Claude Code to load ${rev:0:12}"
+    if [ "$types_same" = 1 ]; then
+      # Committing only a new revision would make another commit for every consumer, the
+      # companion included, to bump to; pin-drift already counts this install as matching.
+      say "nothing to bump: the plugin's types are unchanged; the retake at ${rev:0:12} would move only the revision in $LOCK. No branch, no pull request; $SETTINGS was not touched; restart Claude Code to load ${rev:0:12}"
+    else
+      say "nothing changed: no branch, no pull request; $SETTINGS was not touched; restart Claude Code to load ${rev:0:12}"
+    fi
     return 0
   fi
   git -C "$wt" switch -q -c "$branch"

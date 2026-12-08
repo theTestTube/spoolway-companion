@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
 # Pin-drift hook.
 #
-# Compares the commit of the installed spoolway-companion with the `revision` the project's
-# `.spoolway/plugin.lock` records (`$CLAUDE_PROJECT_DIR/.spoolway/plugin.lock`, written by
-# `types.sh write`). Nothing is read from `.claude/settings.json`: the lock and the install records
+# Compares the installed spoolway-companion with the project's `.spoolway/plugin.lock`
+# (`$CLAUDE_PROJECT_DIR/.spoolway/plugin.lock`, written by `types.sh write`). Drift is judged by
+# what the plugin ships, not by its commit: the install matches when it is the lock's `revision`,
+# or when its `spoolway/types.manifest`, cut to the project's `.spoolway/types.subset` as
+# `types.sh write` cuts it, holds the very hash lines the lock holds. A later commit that changes
+# no type the project takes (a bump's own merge, say) is no drift; a changed line is, and the
+# message names its paths. With no readable manifest the commit alone decides (`gitCommitSha`,
+# else a sha-shaped `version`), so an unknown install is never a silent match.
+# Nothing is read from `.claude/settings.json`: the lock and the install records
 # are the only sources. A project whose lock is absent or names another plugin has nothing to
 # compare, and the hook stays silent. The install is the user's, one per machine, so the lock
 # moves with `setup.sh bump` and the install with `claude plugin update ... --scope user`, and a
@@ -93,23 +99,64 @@ load_plugin_list() {
   fi
 }
 
+# subset_paths: the consumer paths the lock's own checkout names in .spoolway/types.subset, as
+# types.sh reads them (whole-line comments and blank lines dropped, each line trimmed). Prints
+# nothing when there is no subset.
+subset_paths() {
+  local f="${lock%/.spoolway/plugin.lock}/.spoolway/types.subset"
+  [ -f "$f" ] || return 0
+  { grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$f" || true; } \
+    | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
+}
+
+# content_paths <install path>: compares what the install ships with what the lock holds, the
+# lock's hash lines against the install's spoolway/types.manifest, cut to .spoolway/types.subset
+# as `types.sh write` cuts it. Prints the paths whose line differs, one per line, nothing when
+# the two are the same set. Exit 1 when there is nothing to compare by content (no readable
+# manifest, or either the manifest or the lock has no hash line), so the caller falls back to the
+# commit. The manifest is trusted as shipped: the companion's own tests fail any commit whose
+# types.manifest is not the manifest of its types/, and `types.sh write` refuses such a copy.
+content_paths() {
+  local manifest="$1/spoolway/types.manifest" shipped locked
+  [ -n "$1" ] && [ -r "$manifest" ] || return 1
+  shipped="$(grep -E '^[0-9]{6} ' "$manifest" 2>/dev/null)" || return 1
+  locked="$(grep -E '^[0-9]{6} ' "$lock" 2>/dev/null)" || return 1
+  if [ -f "${lock%/.spoolway/plugin.lock}/.spoolway/types.subset" ]; then
+    shipped="$(awk -F'\t' 'NR == FNR { keep[$0] = 1; next } $2 in keep' <(subset_paths) - <<<"$shipped")"
+  fi
+  # A subset cut to nothing leaves every locked path differing, which is drift that names them.
+  LC_ALL=C comm -3 <(grep . <<<"$shipped" | LC_ALL=C sort -u) <(LC_ALL=C sort -u <<<"$locked") \
+    | awk -F'\t' '{ print $NF }' | LC_ALL=C sort -u
+}
+
 # Prints: status US installed US method-or-reason (US = \x1f: unlike a tab,
 # read never collapses it, so an empty field survives)
 #   status: match | drift | undecided
+# The lock matches when the install is its revision, or when the install ships the very types the
+# lock holds (a later commit that changes nothing the consumer takes, such as a bump's own merge).
 check_entry() {
-  local sha="$1" installed_sha="" version
+  local sha="$1" installed_sha="" install_path="" version changed
 
   if [ -f "$installed_file" ]; then
-    installed_sha="$(jq -r --arg id "$ID" --arg dir "$project_dir" \
-      "$PICK (.plugins[\$id] // []) | pick(\$dir) | .gitCommitSha // empty" \
-      "$installed_file" 2>/dev/null)"
+    IFS=$'\x1f' read -r installed_sha install_path < <(jq -r --arg id "$ID" --arg dir "$project_dir" \
+      "$PICK (.plugins[\$id] // []) | pick(\$dir) | [.gitCommitSha // \"\", .installPath // \"\"] | join(\"\u001f\")" \
+      "$installed_file" 2>/dev/null)
   fi
-  if [ -n "$installed_sha" ]; then
-    if [ "$installed_sha" = "$sha" ]; then
-      printf 'match\x1f%s\x1fgitCommitSha\n' "$installed_sha"
+  if [ -n "$installed_sha" ] && [ "$installed_sha" = "$sha" ]; then
+    printf 'match\x1f%s\x1fgitCommitSha\n' "$installed_sha"
+    return
+  fi
+  if changed="$(content_paths "$install_path")"; then
+    if [ -z "$changed" ]; then
+      printf 'match\x1f%s\x1ftypes.manifest\n' "${installed_sha:-${install_path##*/}}"
     else
-      printf 'drift\x1f%s\x1fgitCommitSha\n' "$installed_sha"
+      printf 'drift\x1f%s\x1ftypes.manifest; differs on %s\n' "${installed_sha:-${install_path##*/}}" "$(paste -sd, <<<"$changed" | sed 's/,/, /g')"
     fi
+    return
+  fi
+  # No comparison by content: the commit decides, and only an equal one (above) is a match.
+  if [ -n "$installed_sha" ]; then
+    printf 'drift\x1f%s\x1fgitCommitSha\n' "$installed_sha"
     return
   fi
 
@@ -155,9 +202,9 @@ session_start() {
 
   local message="spoolway-companion pin-drift" context=""
   if [ -n "$drift_lines" ]; then
-    message+=$'\nThe installed plugin does not match the revision in .spoolway/plugin.lock:\n'"$drift_lines"
+    message+=$'\nThe installed plugin does not match .spoolway/plugin.lock:\n'"$drift_lines"
     message+=$'Run, then restart Claude Code:\n'"$commands"
-    context="Plugin pin drift: the installed plugin does not match the revision in .spoolway/plugin.lock."$'\n'"$drift_lines"
+    context="Plugin pin drift: the installed plugin does not match .spoolway/plugin.lock."$'\n'"$drift_lines"
     if [ -n "$protected" ] && [ "$block" = true ]; then
       context+="Do not write into $protected/ until it matches. Write and Edit under $protected/ are denied; do not use Bash or any other tool to write there either. "
     elif [ -n "$protected" ]; then
