@@ -428,7 +428,7 @@ lock_before=$(cat "$c/.spoolway/plugin.lock")
 heads_before=$(git -C "$c" branch --list | wc -l)
 out=$(STUB_REV=$SAME bash "$setup" bump "$c" 2>&1); status=$?
 check "a bump whose retake changes only the lock's revision stops: nothing to bump, no branch, no checkout, no pull request" \
-  '[ $status -eq 0 ] && grep -q "nothing to bump: the plugin'"'"'s types are unchanged" <<<"$out" && [ "$lock_before" = "$(cat "$c/.spoolway/plugin.lock")" ] && [ "$heads_before" = "$(git -C "$c" branch --list | wc -l)" ] && ! git -C "$c" show-ref --verify --quiet "refs/heads/spoolway-companion-${SAME:0:12}" && [ ! -e "$c/.git/spoolway-bump/${SAME:0:12}" ] && [ -z "$(git -C "$c" ls-remote --heads origin "spoolway-companion-*")" ] && ! grep -q "^bump checkout" <<<"$out"' "$out"
+  '[ $status -eq 0 ] && grep -q "nothing to bump: the plugin'"'"'s types are unchanged" <<<"$out" && grep -q "kept the types: the plugin'"'"'s types are unchanged at ${SAME:0:12}" <<<"$out" && [ "$lock_before" = "$(cat "$c/.spoolway/plugin.lock")" ] && [ "$heads_before" = "$(git -C "$c" branch --list | wc -l)" ] && ! git -C "$c" show-ref --verify --quiet "refs/heads/spoolway-companion-${SAME:0:12}" && [ ! -e "$c/.git/spoolway-bump/${SAME:0:12}" ] && [ -z "$(git -C "$c" ls-remote --heads origin "spoolway-companion-*")" ] && ! grep -q "^bump checkout" <<<"$out"' "$out"
 
 c2=$(consumer nolockbump)
 out=$(bash "$setup" bump "$c2" 2>&1); status=$?

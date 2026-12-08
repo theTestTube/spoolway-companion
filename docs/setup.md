@@ -93,7 +93,8 @@ claude plugin install spoolway-companion@spoolway-companion --scope user
 Restart Claude Code, run setup again, and it takes the types at the installed revision into
 `.spoolway/plugin.lock`. The revision of the companion is every merge to `main`; the lock is the
 only place a consumer records which one it took. The `pin-drift` hook compares it with the install
-at each session start.
+at each session start, by the types each holds: a later merge that changes no type the consumer
+takes is no drift, and `setup.sh bump` says "nothing to bump" for it.
 
 A plugin that is not installed cannot report itself, so a consumer owns a SessionStart hook that
 does: copy `claude-plugin/templates/claude/hooks/missing-plugin.sh` to

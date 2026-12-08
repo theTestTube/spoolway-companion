@@ -113,18 +113,20 @@ subset_paths() {
 # lock's hash lines against the install's spoolway/types.manifest, cut to .spoolway/types.subset
 # as `types.sh write` cuts it. Prints the paths whose line differs, one per line, nothing when
 # the two are the same set. Exit 1 when there is nothing to compare by content (no readable
-# manifest, or either side has no hash line), so the caller falls back to the commit.
+# manifest, or either the manifest or the lock has no hash line), so the caller falls back to the
+# commit. The manifest is trusted as shipped: the companion's own tests fail any commit whose
+# types.manifest is not the manifest of its types/, and `types.sh write` refuses such a copy.
 content_paths() {
   local manifest="$1/spoolway/types.manifest" shipped locked
   [ -n "$1" ] && [ -r "$manifest" ] || return 1
   shipped="$(grep -E '^[0-9]{6} ' "$manifest" 2>/dev/null)" || return 1
+  locked="$(grep -E '^[0-9]{6} ' "$lock" 2>/dev/null)" || return 1
   if [ -f "${lock%/.spoolway/plugin.lock}/.spoolway/types.subset" ]; then
     shipped="$(awk -F'\t' 'NR == FNR { keep[$0] = 1; next } $2 in keep' <(subset_paths) - <<<"$shipped")"
   fi
-  locked="$(grep -E '^[0-9]{6} ' "$lock" 2>/dev/null)" || return 1
-  [ -n "$shipped" ] || return 1
-  LC_ALL=C comm -3 <(LC_ALL=C sort -u <<<"$shipped") <(LC_ALL=C sort -u <<<"$locked") \
-    | sed 's/^\t//' | cut -f2 | LC_ALL=C sort -u
+  # A subset cut to nothing leaves every locked path differing, which is drift that names them.
+  LC_ALL=C comm -3 <(grep . <<<"$shipped" | LC_ALL=C sort -u) <(LC_ALL=C sort -u <<<"$locked") \
+    | awk -F'\t' '{ print $NF }' | LC_ALL=C sort -u
 }
 
 # Prints: status US installed US method-or-reason (US = \x1f: unlike a tab,
@@ -200,9 +202,9 @@ session_start() {
 
   local message="spoolway-companion pin-drift" context=""
   if [ -n "$drift_lines" ]; then
-    message+=$'\nThe installed plugin does not match the revision in .spoolway/plugin.lock:\n'"$drift_lines"
+    message+=$'\nThe installed plugin does not match .spoolway/plugin.lock:\n'"$drift_lines"
     message+=$'Run, then restart Claude Code:\n'"$commands"
-    context="Plugin pin drift: the installed plugin does not match the revision in .spoolway/plugin.lock."$'\n'"$drift_lines"
+    context="Plugin pin drift: the installed plugin does not match .spoolway/plugin.lock."$'\n'"$drift_lines"
     if [ -n "$protected" ] && [ "$block" = true ]; then
       context+="Do not write into $protected/ until it matches. Write and Edit under $protected/ are denied; do not use Bash or any other tool to write there either. "
     elif [ -n "$protected" ]; then

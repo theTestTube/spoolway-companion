@@ -234,6 +234,11 @@ run pre-tool-use "$(write_input Write "$project/.wiki/concepts/a.md")"; denied "
 sed -i "s/^100755 $H3/100644 $H2/" "$install_dir/spoolway/types.manifest"
 run session-start; expect_jq "content: a changed mode is drift too" '.systemMessage | contains("scripts/spoolway/lib.sh")'
 
+printf '.spoolway/pipelines/gone.yml\n' >"$project/.spoolway/types.subset"
+run session-start
+expect_jq "content: a subset the install no longer ships is drift that names the locked paths" \
+  '.systemMessage | contains("by types.manifest") and contains(".spoolway/pipelines/dev.yml") and contains("scripts/spoolway/lib.sh")'
+
 content_setup content-nomanifest
 subset
 rm "$install_dir/spoolway/types.manifest"
