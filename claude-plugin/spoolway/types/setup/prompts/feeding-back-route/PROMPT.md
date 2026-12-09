@@ -86,18 +86,34 @@ participant issue's body to write in your own words what it said.
    (a label the repository lacks, for one). Do not retry and do not work around it: leave one
    handoff note "needs a person: <the REFUSED line>", and pass. A person creates the label and
    runs the step again; the command skips what it already applied.
-7. Answer the participants, when `participants.md` exists, with the command below, once, after
+7. Tie each public issue of `participants.md` to its mirror, the issue made to carry it, so that
+   closing the mirror answers the tester. Find the candidates without reading the public issue:
+   `gh api repos/<public>/issues/<n>/timeline --paginate --jq '.[] | select(.event == "cross-referenced") | .source.issue.html_url // empty'`,
+   then `gh issue view <url> --json state,body,comments` on each. A mirror, open or closed, names the
+   public issue's URL as where it comes from. An issue that only mentions it (a research, a spec, a
+   map, a batch's own digest) is not one, and when you are unsure it is not one. Write
+   `$SPOOLWAY_SCRATCH/origins.md`, one line per mirror and nothing else, and no file when there is
+   none:
+
+       - <the public issue's URL> <owner/repo#N, the mirror>
+
+   The command of the next step writes that URL in an `Origin` list on the mirror, unless it is
+   there already; you comment on nothing.
+8. Answer the participants, when `participants.md` exists, with the command below, once, after
    `apply`. It carries out the relay rule and nothing else: one fixed acknowledgement with the
    AI-generated disclaimer on a public issue, labels and no comment on a `relayed` issue,
-   `ready-for-human` and no reply where `intake` marked `escalate`. You write no reply and no
+   `ready-for-human` and no reply where `intake` marked `escalate`, nothing where it marked `carry`,
+   and no acknowledgement on a thread the team has already commented on. It then writes the `Origin`
+   lists of `origins.md`. You write no reply and no
    internal note yourself, and you never answer in the project's voice. It refuses a block that
    would post on a `relayed` issue, a label outside its list, and any run where a line of a
    participant issue's body appears in a ledger. Its `REFUSED:` line is handled as in step 6.
 
        scripts/spoolway/feeding-back.sh reply
 
-8. The `counts` step after you posts the counts comment on the digest, and closes the run reports
-   whose every target is closed. In the daily urgent batch, which has `urgent.reports` in the
+9. The `counts` step after you posts the counts comment on the digest, closes the run reports
+   whose every target is closed, and answers and closes the participant issues whose every mirror
+   is closed as completed. In the daily urgent batch, which has `urgent.reports` in the
    scratch space, the `notify` step posts on the open weekly digest the `select` step found, and the
    `ticket` only names the repository that holds the digests. You post and close none of it.
 
