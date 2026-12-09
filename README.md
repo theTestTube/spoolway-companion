@@ -294,14 +294,24 @@ interview over the chosen candidate in the lane's pane; with nothing architectur
 asks nothing. `route` marks the groups the review answers `architecture: yes`, and
 `feeding-back.sh apply` appends the review's summary to the issue it opens from them.
 
-Participant feedback is one more source (version 1.3): `intake` reads the issues of the public
-feedback repository new since the digest was opened and the project's `relayed` issues, named in
-the task document's Context, as data, and lists them in `participants.md` by reference alone.
+Participant feedback is one more source (version 1.3): `intake` reads every open issue of the public
+feedback repository, those created since the digest was opened, without the `run-report` ones, and
+the project's `relayed` issues, named in the task document's Context, as data, and lists them in `participants.md` by reference alone.
 `feeding-back.sh reply`, run by `route`, answers them under the relay rule: one fixed
 acknowledgement with the AI-generated disclaimer on a public issue, labels and no comment on a
 `relayed` issue, `ready-for-human` and no reply for a case needing judgment. `apply`, `reply` and
 `counts` refuse to run when a line of a participant issue's body appears in a ledger or in a body
 they would post, so no participant text reaches a finding, a routed issue, the counts or the log.
+
+An open participant issue is carried until the fix behind it closes (version 1.7). `route` names the
+issue that mirrors it, and `feeding-back.sh reply` writes the public URL in an `Origin` list there. A
+thread the team has already commented on gets no acknowledgement. `feeding-back.sh counts` lists each
+open public issue with its mirrors, their state and labels and its age in weekly batches, and from 4
+batches says it needs a person. When every mirror is closed as completed it posts one fixed,
+AI-disclaimed reply and closes the public issue as completed; a mirror closed otherwise puts the
+issue on `ready-for-human` for a person to answer. A mirror counts only in a repository of the
+digest's owner, with the `Origin` line written by the team. No other step writes to the public
+repository.
 
 Open pull requests are summarised on the digest (version 1.4): `intake` lists every open pull
 request of the project's repositories, those `docs/agents/projects.md` names and the digest's

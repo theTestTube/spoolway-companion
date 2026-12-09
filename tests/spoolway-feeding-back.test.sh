@@ -497,7 +497,7 @@ make_task route
 printf 'received: 0\n' > "$scratch/intake.md"
 sed -n '/^       ## <owner\/repo#N>$/,/^       - labels: /p' "$intake" | sed -e 's/^       //' \
   -e "s|<owner/repo#N>|example/feedback#70|" -e "s|<the issue's URL>|$pub|" \
-  -e 's/public | relayed/public/' -e 's/acknowledge | label | escalate/acknowledge/' -e 's/<comma separated.*>/needs-triage/' > "$scratch/participants.md"
+  -e 's/public | relayed/public/' -e 's/acknowledge | label | escalate | carry/acknowledge/' -e 's/<comma separated.*>/needs-triage/' > "$scratch/participants.md"
 run feeding-back.sh reply
 check "the intake prompt's participants.md shape is carried out by reply" \
   '[ $rc -eq 0 ] && grep -qE "^gh issue comment 70 " "$CALLS"' "rc=$rc $(cat "$work/err") $(cat "$scratch/participants.md")"
