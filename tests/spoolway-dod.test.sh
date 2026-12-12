@@ -32,13 +32,18 @@ for p in developing developing-sonnet-review; do
   check "$p: ci passes on to dod, dod on to merge" \
     'awk "/^  - id: ci\$/ {on=1;next} on && /^  - id: / {exit} on" "$f" | grep -qx "    on_pass: dod" && grep -qx "    on_pass: merge" <<<"$step"'
 done
-check "developing is at 1.11 and the Sonnet variant at 1.4" \
-  'grep -qx "version: \"1.11\"" "$types/setup/pipelines/developing.yml" && grep -qx "version: \"1.4\"" "$types/setup/pipelines/developing-sonnet-review.yml"'
+check "developing is at 1.12 and the Sonnet variant at 1.5" \
+  'grep -qx "version: \"1.12\"" "$types/setup/pipelines/developing.yml" && grep -qx "version: \"1.5\"" "$types/setup/pipelines/developing-sonnet-review.yml"'
 
 # --- The prompts ------------------------------------------------------------------------------
 
 dp="$types/setup/prompts/developing-dod/PROMPT.md"
-check "the dod prompt waits for the person and never ends its turn on a question" 'grep -q "Never end your turn or report while a question is unanswered" "$dp"'
+check "the dod prompt asks a lane with AskUserQuestion through it, and waits on the tool" \
+  'grep -q "AskUserQuestion" "$dp" && grep -q "blocks until the person answers" "$dp"'
+check "the dod prompt asks in the pane and ends the turn when the lane has no blocking question tool" \
+  'grep -q "no blocking question tool" "$dp" && grep -q "ends its" "$dp" && grep -q "resumes the session" "$dp"'
+check "the dod prompt never reports while a question is unanswered" \
+  'grep -q "Never report while a question is unanswered" "$dp" && grep -q "A dispatcher" "$dp"'
 check "the dod prompt asks one batch question and reads the handoff notes" 'grep -q "needs a person:" "$dp" && grep -q "for a person:" "$dp" && grep -q "once" "$dp"'
 up="$types/setup/prompts/developing-unblock/PROMPT.md"
 check "the unblock prompt sends a dod code fix back through ci, never past dod" \

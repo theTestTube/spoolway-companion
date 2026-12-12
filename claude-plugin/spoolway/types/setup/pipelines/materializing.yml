@@ -5,7 +5,7 @@
 # in the task document, never here. The `materializing-*` scripts ship from these types; the gates
 # step reads `MATERIALIZING_GATES` and `MATERIALIZING_ALLOWED` from .spoolway/companion.env.
 
-version: "1.4"
+version: "1.5"
 
 description: >-
   The owner queues a Materializing task against a spec and gets it grilled, triaged and cut into
