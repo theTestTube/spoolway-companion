@@ -5,7 +5,7 @@
 # in the task document, never here. The `materializing-*` scripts ship from these types; the gates
 # step reads `MATERIALIZING_GATES` and `MATERIALIZING_ALLOWED` from .spoolway/companion.env.
 
-version: "1.4"
+version: "1.5"
 
 description: >-
   The owner queues a Materializing task against a spec and gets it grilled, triaged and cut into
@@ -142,13 +142,34 @@ steps:
     run: scripts/spoolway/materializing-handover.sh pin
     hide: true
     timeout: 5m
+    on_pass: signals
+
+  # Run reports. All but the last threshold are Developing's, so a Materializing run files where a
+  # Developing run would; `--backing-drops` is this type's own and optional, because no other type
+  # has a backing gate. That gate writes one bulleted item per candidate it drops to
+  # `recall.dropped.md`, and more than five of them is a run whose recall found mostly material
+  # this project does not back.
+  #   --blocks 1                the task touched `blocked` at least once
+  #   --implement-arrivals 3    this type has no `implement` loop, so the signal never crosses
+  #   --environment-failures 1  `checks` failed on an `ENVIRONMENT:` line; this type has no
+  #                             checks step, so it never crosses
+  #   --spend-usd 20            the run cost more than 20 USD, from the first run on
+  #   --spend-median-x 2        or more than twice the median of the earlier runs of this pipeline
+  #   --spend-min-runs 5        and `version`, once there are five of them
+  #   --doctor-problems 1       `spoolway doctor` reports a problem (its notes do not count)
+  #   --backing-drops 5         the `backing` step dropped more than five candidates
+  # Raise `version` when a threshold changes. The step leaves a verdict; `report` files it.
+  - id: signals
+    description: Measure the run against the run-report thresholds and leave the verdict for the report step.
+    run: scripts/spoolway/run-report.sh signals --blocks 1 --implement-arrivals 3 --environment-failures 1 --spend-usd 20 --spend-median-x 2 --spend-min-runs 5 --doctor-problems 1 --backing-drops 5
+    hide: true
+    timeout: 5m
     on_pass: report
 
-  # The retrospective, and the run's findings as one comment on the weekly digest issue.
-  # No objective run-report thresholds are set for this type yet, so there is no `signals` step:
-  # the only run report this pipeline files is an urgent finding, a lane's judgment, at once.
+  # The retrospective, and the run's findings as one comment on the weekly digest issue; it files
+  # the run report the `signals` step called for.
   - id: report
-    description: Write the run's retrospective into the handoff and its findings on the weekly digest issue.
+    description: Write the run's retrospective into the handoff, its findings on the weekly digest issue and the run report the signals step called for.
     agent: claude
     prompt: materializing-report
     model: claude-opus-5-5

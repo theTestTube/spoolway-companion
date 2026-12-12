@@ -149,6 +149,47 @@ make_task checks
 run run-report.sh signals "${thresholds[@]}"
 check "signals refuses to run on another step's stage" '[ $rc -eq 64 ]'
 
+# The optional dropped-items threshold: read from the `recall.dropped.md` the `backing` step
+# writes, and only for the pipeline that passes it. `--backing-drops` absent, as every other
+# type runs, the dropped items are not measured and that type's verdict is unchanged.
+make_materializing_task() {
+  { printf -- '---\nid: t1\nstage: signals\npipeline: materializing\nrun: r1\nticket: https://github.com/example/project/issues/5\nbranch: task/t1\n'
+    printf -- '---\n\n## Status Log\n- a line\n'; } > "$task"
+  rm -rf "$scratch" "$BODY_OUT"; : > "$CALLS"
+}
+drops_fixture() { # drops_fixture <n>: n dropped candidates, as `materializing-backing.sh` writes them
+  mkdir -p "$scratch"
+  local i
+  for i in $(seq 1 "$1"); do
+    printf -- '- a claim | wiki: none | ref: missing.txt\n  dropped: no issue the tracker answers for\n' >> "$scratch/recall.dropped.md"
+  done
+}
+with_drops=("${thresholds[@]}" --backing-drops 5)
+make_materializing_task
+drops_fixture 6
+run run-report.sh signals "${with_drops[@]}"
+check "signals: a Materializing run whose backing dropped more than the threshold files" \
+  '[ $rc -eq 0 ] && [ -s "$scratch/run-report.r1.md" ] && grep -q "backing gate dropped candidates" "$scratch/run-report.r1.md" && grep -q "| 6 | > 5 | yes |" "$scratch/run-report.r1.md"' "rc=$rc $(cat "$work/err")"
+run run-report.sh file
+check "signals: ...and the report is filed for that run" \
+  '[ $rc -eq 0 ] && [ "$(grep -c "issue create" "$CALLS")" = 1 ] && grep "issue create" "$CALLS" | grep -q -- "--label run-report"' "rc=$rc $(cat "$work/err")"
+make_materializing_task
+drops_fixture 4
+run run-report.sh signals "${with_drops[@]}"
+check "signals: a Materializing run whose backing dropped below the threshold files none" \
+  '[ $rc -eq 0 ] && grep -q "no signal crossed" "$work/out" && ! ls "$scratch"/run-report.r1.md 2>/dev/null' "rc=$rc $(cat "$work/err")"
+run run-report.sh file
+check "signals: ...and file opens no report" \
+  '[ $rc -eq 0 ] && ! grep -q "issue create" "$CALLS" && grep -q "nothing to file" "$work/out"' "rc=$rc $(cat "$work/err")"
+make_task signals
+drops_fixture 6
+run run-report.sh signals "${thresholds[@]}"
+check "signals: without --backing-drops the dropped items are not measured" \
+  '[ $rc -eq 0 ] && grep -q "no signal crossed" "$work/out" && ! ls "$scratch"/run-report.r1.md 2>/dev/null' "rc=$rc $(cat "$work/err")"
+run run-report.sh signals --nope 1
+check "signals: an unknown threshold names --backing-drops in its usage" \
+  '[ $rc -eq 64 ] && grep -q -- "--backing-drops" "$work/err"' "rc=$rc $(cat "$work/err")"
+
 # --- findings.sh --------------------------------------------------------------------------------
 
 block() { # <title> <evidence> [pipeline]

@@ -84,7 +84,7 @@ steps:
     timeout: 5m
     on_pass: signals
 
-  # The same thresholds as Developing (`developing.yml`), so the loop cannot feed itself: a batch
+  # The same required thresholds as Developing (`developing.yml`), so the loop cannot feed itself: a batch
   # files a run report of its own only where a Developing run would. Raise `version` together
   # with `developing.yml` when one changes.
   - id: signals

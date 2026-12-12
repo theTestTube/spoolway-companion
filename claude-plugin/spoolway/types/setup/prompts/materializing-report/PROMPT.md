@@ -48,6 +48,21 @@ narrows the skill to this pipeline.
 4. A run with nothing worth changing still leaves the notes of step 3.
 5. Pass the step in every case. A transcript you cannot find is a candidate of its own.
 
+## The run report
+
+Whether this run files a run report is not yours to weigh. The `signals` step before you measured
+the run against the thresholds in the pipeline file and left its verdict where the command below
+finds it. After the retrospective, run exactly this, once:
+
+    scripts/spoolway/run-report.sh file
+
+- It prints `nothing to file` for a clean run: file nothing, and say so in your one-line message.
+- It prints the URL of the one issue it opened, or of the one already there for this run: leave
+  the URL as a handoff note.
+- It exits 2 with a line starting `REFUSED:` when the tracker did not take the report. Do not
+  retry, and do not file it anywhere else. Leave one handoff note, "run report not filed:
+  <the REFUSED line>", and pass the step: a person files it from the note.
+
 ## Findings
 
 A finding is something the run noticed about the product or its documents that does not belong
