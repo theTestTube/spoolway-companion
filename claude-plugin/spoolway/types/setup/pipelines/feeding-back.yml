@@ -15,7 +15,7 @@
 # close-on-merge label
 # (`close_on_merge: false` in the task document), and the worktree is removed at `done`.
 
-version: "1.7"
+version: "1.8"
 
 description: >-
   The owner queues a Feeding-back task against the week's digest issue and gets its run reports

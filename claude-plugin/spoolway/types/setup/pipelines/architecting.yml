@@ -10,7 +10,7 @@
 # issue without the close-on-merge label (`close_on_merge: false` in the task document), and the
 # worktree is removed at `done`.
 
-version: "1.6"
+version: "1.7"
 
 description: >-
   The owner queues an Architecting task against an idea issue and charts a wayfinder map for it
