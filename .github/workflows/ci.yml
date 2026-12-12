@@ -39,3 +39,32 @@ jobs:
           scripts/gates/run.sh machine-keys
           for t in tests/*.test.sh; do bash "$t"; done
           timeout 120 spoolway pipeline check < /dev/null
+
+  # The companion's own wiki, linted by the llm-wiki plugin the catalogue pins. The catalogue is
+  # the one pin: url, path, ref and sha are read from it, so a bump of the plugin moves this job
+  # with it. The fetch is anonymous, over https, at the sha the catalogue records; no secret.
+  wiki-lint:
+    name: Wiki lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Fetch the wiki plugin at the catalogue's pin
+        run: |
+          set -euo pipefail
+          plugin='.plugins[] | select(.name == "wiki") | .source'
+          url=$(jq -r "$plugin.url" .claude-plugin/marketplace.json)
+          path=$(jq -r "$plugin.path" .claude-plugin/marketplace.json)
+          ref=$(jq -r "$plugin.ref" .claude-plugin/marketplace.json)
+          sha=$(jq -r "$plugin.sha" .claude-plugin/marketplace.json)
+          git -c advice.detachedHead=false clone -q --depth 1 --branch "$ref" "$url" llm-wiki
+          head=$(git -C llm-wiki rev-parse HEAD)
+          if [ "$head" != "$sha" ]; then
+            echo "the catalogue's sha $sha is not the head of $ref ($head)" >&2
+            exit 1
+          fi
+          echo "LLM_WIKI=$GITHUB_WORKSPACE/llm-wiki/$path" >> "$GITHUB_ENV"
+
+      - name: Lint .wiki/
+        run: python3 "$LLM_WIKI/bin/llm-wiki" lint .wiki

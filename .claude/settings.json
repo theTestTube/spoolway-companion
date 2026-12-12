@@ -1,6 +1,7 @@
 {
   "enabledPlugins": {
-    "spoolway-companion@spoolway-companion": true
+    "spoolway-companion@spoolway-companion": true,
+    "wiki@spoolway-companion": true
   },
   "extraKnownMarketplaces": {
     "spoolway-companion": {
