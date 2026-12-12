@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+# Drives claude-plugin/skills/worktree-prune/worktree-prune.sh with a stub `herdr` and `gh` and
+# real throwaway git repositories. The stubs record their calls; the script's tab-separated
+# output is asserted against the git state the repositories were put in.
+# Usage: tests/worktree-prune.test.sh (needs bash, git and jq)
+
+set -u
+
+# Nothing from the caller's environment: the checks step runs this suite inside a task, and a CI
+# runner has no git identity for the commits made here.
+unset "${!SPOOLWAY_@}"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+script="$repo/claude-plugin/skills/worktree-prune/worktree-prune.sh"
+skill="$repo/claude-plugin/skills/worktree-prune/SKILL.md"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+failures=0
+pass() { printf 'ok   %s\n' "$1"; }
+fail() { printf 'FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '     %s\n' "$2"; failures=$((failures + 1)); }
+check() { if eval "$2"; then pass "$1"; else fail "$1" "$2"; fi; }
+
+if ! command -v jq > /dev/null; then echo "worktree-prune: jq is not on PATH, skipped"; exit 0; fi
+
+mkdir -p "$work/bin" "$work/fix"
+
+# Stub herdr: answers `workspace list` with the fixture, records every call, refuses anything else.
+cat > "$work/bin/herdr" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$HERDR_CALLS"
+case "$*" in
+  "workspace list") cat "$HERDR_FIXTURE" ;;
+  *) echo "herdr: unexpected call: $*" >&2; exit 1 ;;
+esac
+STUB
+chmod +x "$work/bin/herdr"
+
+# Stub gh: answers `pr list --head <branch>` from $GH_FIXTURE_DIR/<branch>.json, records every call.
+cat > "$work/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$GH_CALLS"
+head=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --head) head=$2; shift 2 ;;
+    *) shift ;;
+  esac
+done
+if [ -n "$head" ] && [ -f "$GH_FIXTURE_DIR/$head.json" ]; then
+  cat "$GH_FIXTURE_DIR/$head.json"
+else
+  echo '[]'
+fi
+STUB
+chmod +x "$work/bin/gh"
+
+# --- Throwaway repositories ------------------------------------------------------------------
+
+make_remote() { # <bare dir> <default branch>
+  git init -q --bare "$1"
+  git -C "$1" symbolic-ref HEAD "refs/heads/$2"
+}
+
+seed_remote() { # <seed dir> <bare dir> <branch>
+  git init -q -b "$3" "$1"
+  git -C "$1" config user.email t@example.com
+  git -C "$1" config user.name t
+  echo base > "$1/base.txt"
+  git -C "$1" add -A
+  git -C "$1" commit -q -m base
+  git -C "$1" remote add origin "$2"
+  git -C "$1" push -q origin "$3"
+}
+
+a="$work/a"
+mkdir -p "$a"
+make_remote "$a/remote.git" main
+seed_remote "$a/seed" "$a/remote.git" main
+git clone -q "$a/remote.git" "$a/main"
+git -C "$a/main" config user.email t@example.com
+git -C "$a/main" config user.name t
+
+# w1 dirty: one file outside .scratch/ is changed.
+git -C "$a/main" worktree add -q "$a/wt-dirty" -b dirty
+: > "$a/wt-dirty/dirty.txt"
+
+# w2 local: one commit reaches no remote.
+git -C "$a/main" worktree add -q "$a/wt-local" -b local
+echo local > "$a/wt-local/local.txt"
+git -C "$a/wt-local" add -A
+git -C "$a/wt-local" commit -q -m local
+
+# w3 open: a pushed branch with an open pull request.
+git -C "$a/main" worktree add -q "$a/wt-open" -b open
+echo open > "$a/wt-open/open.txt"
+git -C "$a/wt-open" add -A
+git -C "$a/wt-open" commit -q -m open
+git -C "$a/wt-open" push -q origin open
+
+# w4 merged: a pushed branch with a merged pull request.
+git -C "$a/main" worktree add -q "$a/wt-merged" -b merged
+echo merged > "$a/wt-merged/merged.txt"
+git -C "$a/wt-merged" add -A
+git -C "$a/wt-merged" commit -q -m merged
+git -C "$a/wt-merged" push -q origin merged
+
+# w5 ask: a clean checkout sitting at its base with no request.
+git -C "$a/main" worktree add -q "$a/wt-ask" -b ask
+
+# w6 scratch: only .scratch/ is changed, so it is clean outside it.
+git -C "$a/main" worktree add -q "$a/wt-scratch" -b scratch
+mkdir -p "$a/wt-scratch/.scratch"
+echo note > "$a/wt-scratch/.scratch/note.md"
+
+# w7 master: a base branch named master, with a HEAD merged behind it.
+b="$work/b"
+mkdir -p "$b"
+make_remote "$b/remote.git" master
+seed_remote "$b/seed" "$b/remote.git" master
+git clone -q "$b/remote.git" "$b/main"
+git -C "$b/main" config user.email t@example.com
+git -C "$b/main" config user.name t
+git -C "$b/main" worktree add -q "$b/wt-m" -b work
+echo work > "$b/wt-m/work.txt"
+git -C "$b/wt-m" add -A
+git -C "$b/wt-m" commit -q -m work
+git -C "$b/main" merge -q --no-ff -m merge work
+git -C "$b/main" push -q origin master
+
+# w9 spoolway: a linked worktree under a `*/worktrees/task-*` root, left out.
+mkdir -p "$work/spoolway/proj/worktrees"
+git -C "$a/main" worktree add -q "$work/spoolway/proj/worktrees/task-xyz" -b task-xyz
+
+# The hosted repository the checkouts point at, so the repository field can be read.
+git -C "$a/main" remote set-url origin git@github.com:acme/demo.git
+git -C "$b/main" remote set-url origin git@github.com:acme/master-demo.git
+
+# --- Fake herdr fixture ----------------------------------------------------------------------
+
+fixture='{"result":{"workspaces":['
+sep=""
+add_ws() { # <id> <path> <repo name> <repo root> <linked: true|false>
+  fixture="$fixture$sep{\"workspace_id\":\"$1\",\"worktree\":{\"checkout_path\":\"$2\",\"is_linked_worktree\":$5,\"repo_key\":\"$4/.git\",\"repo_name\":\"$3\",\"repo_root\":\"$4\"}}"
+  sep=","
+}
+add_ws w1 "$a/wt-dirty" demo "$a/main" true
+add_ws w2 "$a/wt-local" demo "$a/main" true
+add_ws w3 "$a/wt-open" demo "$a/main" true
+add_ws w4 "$a/wt-merged" demo "$a/main" true
+add_ws w5 "$a/wt-ask" demo "$a/main" true
+add_ws w6 "$a/wt-scratch" demo "$a/main" true
+add_ws w7 "$b/wt-m" master-demo "$b/main" true
+add_ws w8 "$a/main" demo "$a/main" false       # a checkout that is not a linked worktree
+add_ws w9 "$work/spoolway/proj/worktrees/task-xyz" demo "$a/main" true
+fixture="$fixture]}}"
+printf '%s\n' "$fixture" > "$work/herdr.json"
+jq -e . "$work/herdr.json" > /dev/null || { echo "worktree-prune: fixture is not JSON" >&2; exit 1; }
+
+echo '[{"number":11,"state":"OPEN"}]' > "$work/fix/open.json"
+echo '[{"number":12,"state":"MERGED"}]' > "$work/fix/merged.json"
+
+export PATH="$work/bin:$PATH"
+export HERDR_CALLS="$work/herdr.calls" HERDR_FIXTURE="$work/herdr.json"
+export GH_CALLS="$work/gh.calls" GH_FIXTURE_DIR="$work/fix"
+
+# The state the audit must leave untouched.
+status_before=$(for d in "$a/wt-dirty" "$a/wt-local" "$a/wt-open" "$a/wt-merged" "$a/wt-ask" "$a/wt-scratch" "$b/wt-m"; do git -C "$d" status --porcelain; done)
+
+out=$(bash "$script" audit 2> "$work/stderr"); st=$?
+printf '%s\n' "$out" > "$work/out"
+field() { awk -F '\t' -v w="$1" -v n="$2" '$1 == w { print $n }' "$work/out"; }
+count() { awk -F '\t' -v w="$1" '$1 == w { c++ } END { print c+0 }' "$work/out"; }
+
+status_after=$(for d in "$a/wt-dirty" "$a/wt-local" "$a/wt-open" "$a/wt-merged" "$a/wt-ask" "$a/wt-scratch" "$b/wt-m"; do git -C "$d" status --porcelain; done)
+
+check "audit exits 0" "[ $st -eq 0 ]"
+check "audit writes nothing" "[ \"\$status_before\" = \"\$status_after\" ]"
+
+check "dirty is pending" "[ \"\$(field w1 9)\" = pending ]"
+check "local-only commit is pending" "[ \"\$(field w2 9)\" = pending ]"
+check "open request is pending" "[ \"\$(field w3 9)\" = pending ]"
+check "merged request is done" "[ \"\$(field w4 9)\" = done ]"
+check "clean at base is ask" "[ \"\$(field w5 9)\" = ask ]"
+check "changes only under .scratch/ do not count" "[ \"\$(field w6 5)\" = 0 ] && [ \"\$(field w6 9)\" = ask ]"
+
+check "a master base is in-base" "[ \"\$(field w7 7)\" = yes ]"
+check "a HEAD merged behind a master base is done" "[ \"\$(field w7 9)\" = done ]"
+
+check "task worktrees under a root are left out" "[ \"\$(count w9)\" = 0 ]"
+check "a checkout that is not a linked worktree is left out" "[ \"\$(count w8)\" = 0 ]"
+
+check "the repository is read from origin" "[ \"\$(field w1 2)\" = acme/demo ] && [ \"\$(field w7 2)\" = acme/master-demo ]"
+check "the branch is the branch" "[ \"\$(field w4 4)\" = merged ]"
+check "the changed count is the changed files" "[ \"\$(field w1 5)\" = 1 ] && [ \"\$(field w3 5)\" = 0 ]"
+check "the local-only count is the commits on no remote" "[ \"\$(field w2 6)\" = 1 ] && [ \"\$(field w3 6)\" = 0 ]"
+check "pull request number and state are named" "[ \"\$(field w4 8)\" = '#12 merged' ] && [ \"\$(field w5 8)\" = '' ]"
+
+check "herdr sees no call other than list" "[ -s \"\$HERDR_CALLS\" ] && ! grep -qv '^workspace list\$' \"\$HERDR_CALLS\""
+check "herdr was asked to list" "grep -qx 'workspace list' \"\$HERDR_CALLS\""
+check "gh was asked about the open branch" "grep -q -- '--head open' \"\$GH_CALLS\""
+
+[ -f "$skill" ] && grep -q '^name: worktree-prune$' "$skill" \
+  && pass "skill has its name" || fail "skill has its name"
+
+check "the skill and the script name no product or repository" \
+  '! grep -qE "acme|theTestTube|fuxis|iching-kt|demo" "$skill" "$script"'
+
+[ "$failures" -eq 0 ]
