@@ -145,22 +145,32 @@ takes (a bump's own merge) does not ask for another bump. A differing line is dr
 message names its paths. Without a readable manifest the commit decides: when the record is absent
 or lacks `gitCommitSha`, it falls back to the
 version in `claude plugin list --json`, which for a version-less plugin reports `<sha12>[-suffix]`.
-If neither source can decide, the hook says so. A project with no lock, or a lock of another
-plugin, has nothing to compare and the hook stays silent.
+If neither source can decide, the hook says so. The direction of a drift — which revision is the
+older side — is read from any local checkout that holds both commits: the install's own copy, the
+marketplace clone under `$CLAUDE_CONFIG_DIR/plugins/marketplaces/spoolway-companion`, the clone
+`known_marketplaces.json` names, or the project's own checkout when it is the companion's
+repository. A shallow clone that holds only its tip cannot decide. A project with no lock, or a
+lock of another plugin, has nothing to compare and the hook stays silent.
 
-- **SessionStart** (startup, resume, clear, compact): on drift, it prints the user-scope
-  `claude plugin marketplace update` and `claude plugin update … --scope user` commands, or
-  `/spoolway-companion:setup bump` when the install is the newer one, and, when
-  `PIN_DRIFT_PROTECTED` names a path, tells the agent not to write there.
-- **PreToolUse** (`Write`, `Edit`): denies writes under `PIN_DRIFT_PROTECTED` while drift persists.
-  `SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK=false` in the environment Claude Code starts in (not a
-  `companion.env` key) turns the deny into a warning that names the drift and the commands; any
-  other value, or none, denies.
+- **SessionStart** (startup, resume, clear, compact): on drift, it names the remedy that fits the
+  direction. When the install is ahead of the lock (the lock is the older side), it names
+  `/spoolway-companion:setup bump` first and never the update commands, which would be no-ops, and
+  says not to lower or repoint the user-scope record, which serves every consumer. When the install
+  is behind, it prints the user-scope `claude plugin marketplace update` and `claude plugin update
+  … --scope user` commands, unchanged. When no clone or cache holds both revisions, it shows both
+  remedies. When `PIN_DRIFT_PROTECTED` names a path, it also tells the agent not to write there.
+- **PreToolUse** (`Write`, `Edit`): denies writes under `PIN_DRIFT_PROTECTED` while drift persists,
+  with the same direction-aware remedy in the reason. `SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK=false`
+  in the environment Claude Code starts in (not a `companion.env` key) turns the deny into a warning
+  that names the drift and the remedy; any other value, or none, denies. A dispatcher that starts
+  lanes whose branch carries an older lock — so the install is ahead and the gate would deny — sets
+  that variable in the dispatcher's environment, and every lane it starts inherits it; the hook
+  reads it from the environment only and never sets it.
   It recomputes drift on each call, so the gate lifts once the install matches.
 
 The hook never blocks the session. It cannot report its own missing install, because no hook runs
 until the plugin is installed: that is the consumer-owned `missing-plugin.sh` hook of Install. Run
-the tests with `tests/pin-drift.test.sh` (needs `bash` and `jq`).
+the tests with `tests/pin-drift.test.sh` (needs `bash`, `git` and `jq`).
 
 ## Skills
 

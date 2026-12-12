@@ -13,7 +13,12 @@
 # are the only sources. A project whose lock is absent or names another plugin has nothing to
 # compare, and the hook stays silent. The install is the user's, one per machine, so the lock
 # moves with `setup.sh bump` and the install with `claude plugin update ... --scope user`, and a
-# restart follows either.
+# restart follows either. The remedy follows the direction of the drift, decided from any checkout
+# that holds both revisions (the install's own copy, the marketplace clone, the clone
+# `known_marketplaces.json` names, the project's own): an install ahead of the lock names
+# `setup.sh bump` first and never the update commands, because the user-scope install already
+# carries the newer revision and one record serves every consumer; an install behind keeps the
+# update commands; an undecidable direction shows both.
 #
 #   pin-drift session-start   warn the user, and tell the agent to keep out of the protected path
 #   pin-drift pre-tool-use    deny Write/Edit under the protected path while drift persists
@@ -129,19 +134,24 @@ content_paths() {
     | awk -F'\t' '{ print $NF }' | LC_ALL=C sort -u
 }
 
+# install_record: the chosen record's gitCommitSha and installPath, US-separated, from
+# installed_plugins.json; a bare US when the file is absent, so the reader gets empty fields.
+install_record() {
+  [ -f "$installed_file" ] || { printf '\x1f'; return 0; }
+  jq -r --arg id "$ID" --arg dir "$project_dir" \
+    "$PICK (.plugins[\$id] // []) | pick(\$dir) | [.gitCommitSha // \"\", .installPath // \"\"] | join(\"\u001f\")" \
+    "$installed_file" 2>/dev/null
+}
+
 # Prints: status US installed US method-or-reason (US = \x1f: unlike a tab,
 # read never collapses it, so an empty field survives)
 #   status: match | drift | undecided
 # The lock matches when the install is its revision, or when the install ships the very types the
 # lock holds (a later commit that changes nothing the consumer takes, such as a bump's own merge).
+# The record's sha and install path are passed in, so the caller keeps them for the direction.
 check_entry() {
-  local sha="$1" installed_sha="" install_path="" version changed
+  local sha="$1" installed_sha="$2" install_path="$3" version changed
 
-  if [ -f "$installed_file" ]; then
-    IFS=$'\x1f' read -r installed_sha install_path < <(jq -r --arg id "$ID" --arg dir "$project_dir" \
-      "$PICK (.plugins[\$id] // []) | pick(\$dir) | [.gitCommitSha // \"\", .installPath // \"\"] | join(\"\u001f\")" \
-      "$installed_file" 2>/dev/null)
-  fi
   if [ -n "$installed_sha" ] && [ "$installed_sha" = "$sha" ]; then
     printf 'match\x1f%s\x1fgitCommitSha\n' "$installed_sha"
     return
@@ -180,17 +190,68 @@ check_entry() {
   fi
 }
 
-# Fills: drift_lines, commands, undecided_lines.
+# The remedy follows the direction of the drift. ahead: the lock is an ancestor of the install,
+# so the user-scope install is the newer one and only `setup.sh bump` retakes the types. behind:
+# the install is an ancestor of the lock, and the update commands stay the fix. unknown: no
+# checkout holds both revisions, so both remedies are shown.
+UPDATE_COMMANDS="claude plugin marketplace update ${MARKETPLACE}"$'\n'"claude plugin update ${ID} --scope user"
+
+# direction_repos: local checkouts that might hold both revisions: the install's own copy (a git
+# checkout when Claude Code kept one), the marketplace clone under the config directory, the clone
+# `known_marketplaces.json` names, and the project's own checkout (the companion's repo is its own
+# consumer). A path that is not a git checkout is skipped by the caller.
+direction_repos() {
+  [ -n "$installed_path" ] && printf '%s\n' "$installed_path"
+  [ -n "$config_dir" ] && printf '%s\n' "$config_dir/plugins/marketplaces/$MARKETPLACE"
+  local known="$config_dir/plugins/known_marketplaces.json"
+  if [ -f "$known" ]; then
+    jq -r --arg m "$MARKETPLACE" '.[$m].installLocation // empty' "$known" 2>/dev/null
+  fi
+  [ -n "$project_dir" ] && printf '%s\n' "$project_dir"
+}
+
+# direction <lock_sha> <installed_sha>: prints ahead, behind or unknown. ahead when the lock is an
+# ancestor of the install, behind when the install is an ancestor of the lock, unknown when no
+# checkout holds both commits (a shallow marketplace clone holds only its tip) or they diverge.
+direction() {
+  local lock_sha="$1" installed_sha="$2" repo
+  [ -n "$lock_sha" ] && [ -n "$installed_sha" ] || { printf 'unknown'; return; }
+  command -v git >/dev/null 2>&1 || { printf 'unknown'; return; }
+  while IFS= read -r repo; do
+    [ -n "$repo" ] || continue
+    git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 || continue
+    git -C "$repo" cat-file -e "${lock_sha}^{commit}" 2>/dev/null || continue
+    git -C "$repo" cat-file -e "${installed_sha}^{commit}" 2>/dev/null || continue
+    if git -C "$repo" merge-base --is-ancestor "$lock_sha" "$installed_sha" 2>/dev/null; then
+      printf 'ahead'; return
+    fi
+    if git -C "$repo" merge-base --is-ancestor "$installed_sha" "$lock_sha" 2>/dev/null; then
+      printf 'behind'; return
+    fi
+    printf 'unknown'; return
+  done < <(direction_repos)
+  printf 'unknown'
+}
+
+# Fills: drift_lines, remedy, undecided_lines.
 evaluate() {
-  drift_lines="" commands="" undecided_lines=""
-  local sha status installed how
+  drift_lines="" remedy="" undecided_lines=""
+  local sha status installed how installed_sha installed_path
   sha="$(locked_revision)"
   [ -n "$sha" ] || return 0
-  IFS=$'\x1f' read -r status installed how < <(check_entry "$sha")
+  IFS=$'\x1f' read -r installed_sha installed_path < <(install_record)
+  IFS=$'\x1f' read -r status installed how < <(check_entry "$sha" "$installed_sha" "$installed_path")
   case "$status" in
     drift)
       drift_lines+="- ${ID}: installed ${installed:0:12} (by ${how}), .spoolway/plugin.lock holds ${sha:0:12}."$'\n'
-      commands+="claude plugin marketplace update ${MARKETPLACE}"$'\n'"claude plugin update ${ID} --scope user"$'\n'"(or, when the install is the newer one: /${PLUGIN}:setup bump, to retake the types at the installed revision)"$'\n' ;;
+      case "$(direction "$sha" "$installed")" in
+        ahead)
+          remedy="The install is ahead of .spoolway/plugin.lock (the lock is the older side). Retake the types at the installed revision, in this consumer and as a pull request:"$'\n'"/${PLUGIN}:setup bump"$'\n'"The user-scope install already carries the newer revision, so the update commands would change nothing. Never lower or repoint the user-scope record to the pin: one install serves every consumer."$'\n' ;;
+        behind)
+          remedy="Run, then restart Claude Code:"$'\n'"$UPDATE_COMMANDS"$'\n' ;;
+        *)
+          remedy="Which side is newer cannot be decided here: no clone or cache holds both revisions."$'\n'"If the install is behind, run, then restart Claude Code:"$'\n'"$UPDATE_COMMANDS"$'\n'"If the install is ahead, retake the types at the installed revision, in this consumer and as a pull request:"$'\n'"/${PLUGIN}:setup bump"$'\n' ;;
+      esac ;;
     undecided)
       undecided_lines+="- ${ID}: cannot decide whether the install matches ${sha:0:12}: ${how}."$'\n' ;;
   esac
@@ -203,7 +264,7 @@ session_start() {
   local message="spoolway-companion pin-drift" context=""
   if [ -n "$drift_lines" ]; then
     message+=$'\nThe installed plugin does not match .spoolway/plugin.lock:\n'"$drift_lines"
-    message+=$'Run, then restart Claude Code:\n'"$commands"
+    message+="$remedy"
     context="Plugin pin drift: the installed plugin does not match .spoolway/plugin.lock."$'\n'"$drift_lines"
     if [ -n "$protected" ] && [ "$block" = true ]; then
       context+="Do not write into $protected/ until it matches. Write and Edit under $protected/ are denied; do not use Bash or any other tool to write there either. "
@@ -211,7 +272,7 @@ session_start() {
       message+=$'\n'"$warn_note"
       context+="$warn_note Mention the drift to the user before writing there. "
     fi
-    context+="Ask the user to run the following, then restart Claude Code:"$'\n'"$commands"
+    context+="$remedy"
   fi
   [ -n "$undecided_lines" ] && message+=$'\n'"$undecided_lines"
 
@@ -244,13 +305,13 @@ pre_tool_use() {
   [ -n "$drift_lines" ] || return
 
   if [ "$block" = false ]; then
-    jq -n --arg warning "spoolway-companion pin-drift: $warn_note"$'\n'"${drift_lines}Run, then restart Claude Code:"$'\n'"${commands%$'\n'}" '
+    jq -n --arg warning "spoolway-companion pin-drift: $warn_note"$'\n'"${drift_lines}${remedy%$'\n'}" '
       {systemMessage: $warning,
        hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $warning}}'
     return
   fi
 
-  jq -n --arg reason "Writes under $protected/ are blocked until the installed plugin matches .spoolway/plugin.lock."$'\n'"${drift_lines}Ask the user to run, then restart Claude Code:"$'\n'"${commands%$'\n'}" '
+  jq -n --arg reason "Writes under $protected/ are blocked until the installed plugin matches .spoolway/plugin.lock."$'\n'"${drift_lines}${remedy%$'\n'}" '
     {hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $reason}}'
 }
 
