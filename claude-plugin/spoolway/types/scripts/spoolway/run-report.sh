@@ -7,6 +7,9 @@
 #                                        thresholds the pipeline file passes, and leaves a verdict
 #                                        in the task's scratch space: `run-report.<run>.md`, the issue
 #                                        body, when at least one signal crossed; nothing otherwise.
+#                                        `--backing-drops <n>` is optional: only a pipeline with a
+#                                        backing gate passes it, and the drops are counted from the
+#                                        `recall.dropped.md` `materializing-backing.sh` writes.
 #   run-report.sh file [--urgent <line>] run by the `report` lane. Opens the issue the verdict
 #                                        calls for, once per run, and prints its URL.
 #   run-report.sh repo                   prints the report repository, `[HOST/]OWNER/REPO`, for the
@@ -14,8 +17,8 @@
 #                                        to none.
 #
 # The thresholds live in the pipeline file and nowhere else: `signals` refuses to run without
-# every one of them, and `file` decides nothing: it opens what `signals` left, or an urgent
-# finding the lane names, the one signal that is a lane's judgment.
+# every required one, `--backing-drops` alone optional, and `file` decides nothing: it opens what
+# `signals` left, or an urgent finding the lane names, the one signal that is a lane's judgment.
 #
 # A repaired-lap run is not a spent loop. `signals` runs only after the final `review` passed, so
 # every return to `implement` was repaired by the lap that followed it, and a loop that did not
@@ -96,9 +99,15 @@ moves_into() {
 at_least() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a + 0 >= b + 0) }'; }
 above() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a + 0 > b + 0) }'; }
 
+# signals_usage: the thresholds `signals` reads, the optional flag last. Printed when a threshold
+# is unknown or a required one is missing.
+signals_usage() {
+  echo "usage: run-report.sh signals --blocks <n> --implement-arrivals <n> --environment-failures <n> --spend-usd <n> --spend-median-x <n> --spend-min-runs <n> --doctor-problems <n> [--backing-drops <n>]" >&2
+}
+
 signals() {
   need_task
-  local blocks='' arrivals='' environment='' doctor='' spend_x='' spend_min='' spend_usd=''
+  local blocks='' arrivals='' environment='' doctor='' spend_x='' spend_min='' spend_usd='' backing_drops=''
   while [ $# -gt 0 ]; do
     case "$1" in
       --blocks) blocks=$2 ;;
@@ -108,13 +117,17 @@ signals() {
       --spend-median-x) spend_x=$2 ;;
       --spend-min-runs) spend_min=$2 ;;
       --spend-usd) spend_usd=$2 ;;
-      *) echo "run-report: unknown threshold $1" >&2; exit 64 ;;
+      --backing-drops) backing_drops=$2 ;;
+      *) echo "run-report: unknown threshold $1" >&2; signals_usage; exit 64 ;;
     esac
     shift 2
   done
+  # `--backing-drops` is not in this list: only a pipeline with a backing gate passes it, and a
+  # pipeline without one must not have to name a threshold it cannot measure.
   for name in blocks arrivals environment doctor spend_x spend_min spend_usd; do
     if [ -z "${!name}" ]; then
       echo "run-report: the pipeline file passes no threshold for $name; every signal needs one" >&2
+      signals_usage
       exit 64
     fi
   done
@@ -218,6 +231,19 @@ signals() {
     else row "\`spoolway doctor\` problems" "$problems" "≥ $doctor" no; fi
   else
     row "\`spoolway doctor\` problems" "doctor could not be read" "≥ $doctor" unread
+  fi
+
+  # 6. The backing gate dropped more than the optional threshold. `materializing-backing.sh`
+  #    writes one bulleted item per dropped candidate to `recall.dropped.md`; a pipeline that
+  #    passes no `--backing-drops` (every type but Materializing) measures nothing and writes no
+  #    row, so its verdict is unchanged.
+  if [ -n "$backing_drops" ]; then
+    local dropped_file="$scratch/recall.dropped.md" drops=0
+    if [ -f "$dropped_file" ]; then
+      drops=$(awk '/^- / { n++ } END { print n + 0 }' "$dropped_file")
+    fi
+    if above "$drops" "$backing_drops"; then row "backing gate dropped candidates" "$drops" "> $backing_drops" yes
+    else row "backing gate dropped candidates" "$drops" "> $backing_drops" no; fi
   fi
 
   if [ "$crossed" -eq 0 ]; then
