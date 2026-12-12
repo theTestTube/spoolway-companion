@@ -234,6 +234,33 @@ subset_for() {
   done
 }
 
+# subset_reconcile [<install root>]: a consumer with a types.subset takes every path subset_for
+# names and the subset lacks. The subset is the consumer's own, so its comments and its order stay
+# and the missing paths are appended; a path it names that subset_for does not is left as it is.
+# A path the install's types.manifest does not ship is never added, so a subset the install has
+# outgrown is not made worse (the pin-drift hook names those for a person). Sets subset_changed
+# when it added any, so take_types takes the types again whatever the lock's revision. Nothing
+# when the consumer has no subset, and nothing written in a plan.
+subset_changed=0
+subset_reconcile() {
+  local root=${1:-} manifest= p have
+  subset_changed=0
+  [ -f "$consumer/$SUBSET" ] || return 0
+  [ -n "$root" ] && [ -r "$root/spoolway/types.manifest" ] && manifest=$root/spoolway/types.manifest
+  have=$({ grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$consumer/$SUBSET" || true; } \
+    | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+  for p in $(subset_for); do
+    grep -qxF -- "$p" <<<"$have" && continue
+    [ -n "$manifest" ] && ! cut -f2 "$manifest" | grep -qxF -- "$p" && continue
+    subset_changed=1
+    act "added $p to $SUBSET"
+    [ $dry = 1 ] && continue
+    printf '%s\n' "$p" >> "$consumer/$SUBSET"
+  done
+  [ "$subset_changed" = 0 ] && note "kept $SUBSET: present"
+  return 0
+}
+
 tracker_doc() {
   local f=$consumer/docs/agents/issue-tracker.md
   if [ ! -f "$f" ]; then echo missing
@@ -420,9 +447,12 @@ take_types() {
   if [ -n "$old" ]; then note "kept the types: they belong to the $old plugin; its cut-over is its own work, so plugin.lock and its gate are untouched"; return; fi
   rev=$(record "$PLUGIN@$MARKETPLACE" gitCommitSha)
   lock_rev=$( [ -f "$consumer/$LOCK" ] && sed -n 's/^revision //p' "$consumer/$LOCK" | head -n 1 || true)
-  if [ -n "$rev" ] && [ "$lock_rev" = "$rev" ]; then note "kept the types: $LOCK is at ${rev:0:12}"; return; fi
   root=$(record "$PLUGIN@$MARKETPLACE" installPath)
-  if [ -n "$root" ] && same_types "$root"; then
+  # A subset the install's types have outgrown is reconciled before the revision shortcut: a path
+  # subset_for takes and the subset lacks is taken now, whatever the lock's revision.
+  subset_reconcile "$root"
+  if [ -n "$rev" ] && [ "$lock_rev" = "$rev" ] && [ "$subset_changed" = 0 ]; then note "kept the types: $LOCK is at ${rev:0:12}"; return; fi
+  if [ "$subset_changed" = 0 ] && [ -n "$root" ] && same_types "$root"; then
     types_same=1
     note "kept the types: the plugin's types are unchanged at ${rev:0:12}, so $LOCK stays at ${lock_rev:0:12}"
     return
@@ -476,10 +506,10 @@ apply() {
     if [ -n "$(answer worktree_root)" ]; then put_env EXTRA_WORKTREE_ROOT "$(answer worktree_root)"
     else note "to do: topology is multi and worktree_root is empty; set EXTRA_WORKTREE_ROOT in $ENV_FILE"; fi
   fi
-  # (2) pipelines
+  # (2) pipelines. An existing subset is reconciled inside take_types, which needs the install's
+  # manifest to know what it may add.
   if [ -n "$(answer pipelines)" ] && [ "$(answer pipelines)" != all ] && [ -z "$old" ]; then
-    if [ -e "$consumer/$SUBSET" ]; then note "kept $SUBSET: present"
-    else { echo "# The companion paths this consumer takes; see types.sh."; subset_for; } | put_text "$SUBSET"; fi
+    if [ ! -e "$consumer/$SUBSET" ]; then { echo "# The companion paths this consumer takes; see types.sh."; subset_for; } | put_text "$SUBSET"; fi
   fi
   # (3) issue tracking
   tracking=$(answer issue_tracking)
