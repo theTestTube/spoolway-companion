@@ -65,6 +65,8 @@ check "effort is medium on chart" '[ "$(step_value chart effort)" = medium ]'
 check "effort is medium on resolve" '[ "$(step_value resolve effort)" = medium ]'
 check "effort is medium on spec" '[ "$(step_value spec effort)" = medium ]'
 check "effort is high on report" '[ "$(step_value report effort)" = high ]'
+check "the report description names no threshold and makes the urgent finding the only run report" \
+  'd="$(step_value report description)"; ! grep -qi threshold <<<"$d" && grep -q "urgent finding" <<<"$d" && grep -q "only run report" <<<"$d"'
 check "artifact runs Sonnet at high effort, the prompt architecting-artifact, between report and collect" \
   '[ "$(step_value artifact model)" = claude-sonnet-5-5 ] && [ "$(step_value artifact effort)" = high ] && [ "$(step_value artifact prompt)" = architecting-artifact ] && [ "$(step_value report on_pass)" = artifact ] && [ "$(step_value artifact on_pass)" = collect ] && [ -s "$types/prompts/architecting-artifact/PROMPT.md" ]'
 check "chart and resolve run wayfinder and spec runs to-spec and report runs retro" \
