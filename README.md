@@ -8,7 +8,9 @@ that got stuck.
 
 The companion knows nothing of any one project. A repository that consumes it fills in what is
 its own behind named extension points: scripts of fixed names, a `companion.env` file and a
-`docs/agents/projects.md` catalogue.
+`docs/agents/projects.md` catalogue. Its own knowledge-base pages live only in `.wiki/`, holding
+the companion's design decisions and generic lessons on the harness's failures, never a consumer's
+domain knowledge, a product name or quoted third-party text.
 
 The project's vocabulary is in [GLOSSARY.md](GLOSSARY.md).
 
@@ -38,9 +40,11 @@ The project's vocabulary is in [GLOSSARY.md](GLOSSARY.md).
 ## Install
 
 The repository publishes one catalogue, `.claude-plugin/marketplace.json`, named
-`spoolway-companion`, with one plugin, `spoolway-companion`. A consumer keeps no plugin list and no
-pin: its `.claude/settings.json` holds only the github pointer to the catalogue and the id to
-enable, and the revision it took is the one `.spoolway/plugin.lock` records.
+`spoolway-companion`, with two plugins: `spoolway-companion` and `wiki` (the
+[llm-wiki](https://github.com/nvk/llm-wiki) plugin, as a `git-subdir` source pinned at a ref and a
+sha). A consumer keeps no plugin list and no pin: its `.claude/settings.json` holds only the github
+pointer to the catalogue and the ids to enable, and the revision it took is the one
+`.spoolway/plugin.lock` records.
 
 ```json
 {
