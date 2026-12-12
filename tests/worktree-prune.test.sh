@@ -33,6 +33,7 @@ cat > "$work/bin/herdr" <<'STUB'
 printf '%s\n' "$*" >> "$HERDR_CALLS"
 case "$*" in
   "workspace list") cat "$HERDR_FIXTURE" ;;
+  "agent list") cat "$HERDR_AGENTS" ;;
   *) echo "herdr: unexpected call: $*" >&2; exit 1 ;;
 esac
 STUB
@@ -159,11 +160,19 @@ fixture="$fixture]}}"
 printf '%s\n' "$fixture" > "$work/herdr.json"
 jq -e . "$work/herdr.json" > /dev/null || { echo "worktree-prune: fixture is not JSON" >&2; exit 1; }
 
+# Two live agents in one workspace (w4), none in any other.
+agents='{"result":{"agents":['
+agents="$agents{\"workspace_id\":\"w4\",\"pane_id\":\"w4:p1\",\"agent\":\"claude\",\"name\":\"reviewer\",\"agent_session\":{\"source\":\"herdr:claude\",\"agent\":\"claude\",\"kind\":\"id\",\"value\":\"sess-claude-1\"},\"agent_status\":\"idle\",\"title\":\"Fix the parser\"},"
+agents="$agents{\"workspace_id\":\"w4\",\"pane_id\":\"w4:p2\",\"agent\":\"codex\",\"name\":\"builder\",\"agent_session\":{\"source\":\"herdr:codex\",\"agent\":\"codex\",\"kind\":\"id\",\"value\":\"sess-codex-2\"},\"agent_status\":\"idle\",\"title\":\"Write the tests\"}"
+agents="$agents]}}"
+printf '%s\n' "$agents" > "$work/agents.json"
+jq -e . "$work/agents.json" > /dev/null || { echo "worktree-prune: agents fixture is not JSON" >&2; exit 1; }
+
 echo '[{"number":11,"state":"OPEN"}]' > "$work/fix/open.json"
 echo '[{"number":12,"state":"MERGED"}]' > "$work/fix/merged.json"
 
 export PATH="$work/bin:$PATH"
-export HERDR_CALLS="$work/herdr.calls" HERDR_FIXTURE="$work/herdr.json"
+export HERDR_CALLS="$work/herdr.calls" HERDR_FIXTURE="$work/herdr.json" HERDR_AGENTS="$work/agents.json"
 export GH_CALLS="$work/gh.calls" GH_FIXTURE_DIR="$work/fix"
 
 # The state the audit must leave untouched.
@@ -179,15 +188,15 @@ status_after=$(for d in "$a/wt-dirty" "$a/wt-local" "$a/wt-open" "$a/wt-merged" 
 check "audit exits 0" "[ $st -eq 0 ]"
 check "audit writes nothing" "[ \"\$status_before\" = \"\$status_after\" ]"
 
-check "dirty is pending" "[ \"\$(field w1 9)\" = pending ]"
-check "local-only commit is pending" "[ \"\$(field w2 9)\" = pending ]"
-check "open request is pending" "[ \"\$(field w3 9)\" = pending ]"
-check "merged request is done" "[ \"\$(field w4 9)\" = done ]"
-check "clean at base is ask" "[ \"\$(field w5 9)\" = ask ]"
-check "changes only under .scratch/ do not count" "[ \"\$(field w6 5)\" = 0 ] && [ \"\$(field w6 9)\" = ask ]"
+check "dirty is pending" "[ \"\$(field w1 10)\" = pending ]"
+check "local-only commit is pending" "[ \"\$(field w2 10)\" = pending ]"
+check "open request is pending" "[ \"\$(field w3 10)\" = pending ]"
+check "merged request is done" "[ \"\$(field w4 10)\" = done ]"
+check "clean at base is ask" "[ \"\$(field w5 10)\" = ask ]"
+check "changes only under .scratch/ do not count" "[ \"\$(field w6 5)\" = 0 ] && [ \"\$(field w6 10)\" = ask ]"
 
 check "a master base is in-base" "[ \"\$(field w7 7)\" = yes ]"
-check "a HEAD merged behind a master base is done" "[ \"\$(field w7 9)\" = done ]"
+check "a HEAD merged behind a master base is done" "[ \"\$(field w7 10)\" = done ]"
 
 check "task worktrees under a root are left out" "[ \"\$(count w9)\" = 0 ]"
 check "a checkout that is not a linked worktree is left out" "[ \"\$(count w8)\" = 0 ]"
@@ -198,12 +207,20 @@ check "the changed count is the changed files" "[ \"\$(field w1 5)\" = 1 ] && [ 
 check "the local-only count is the commits on no remote" "[ \"\$(field w2 6)\" = 1 ] && [ \"\$(field w3 6)\" = 0 ]"
 check "pull request number and state are named" "[ \"\$(field w4 8)\" = '#12 merged' ] && [ \"\$(field w5 8)\" = '' ]"
 
-check "herdr sees no call other than list" "[ -s \"\$HERDR_CALLS\" ] && ! grep -qv '^workspace list\$' \"\$HERDR_CALLS\""
-check "herdr was asked to list" "grep -qx 'workspace list' \"\$HERDR_CALLS\""
+check "two agents are listed with kind, session id and title" "[ \"\$(field w4 9)\" = 'claude · sess-claude-1 · Fix the parser, codex · sess-codex-2 · Write the tests' ]"
+check "a workspace with no agent has an empty agent field and keeps its class" "[ \"\$(field w1 9)\" = '' ] && [ \"\$(field w1 10)\" = pending ]"
+
+check "herdr sees only read calls" "[ -s \"\$HERDR_CALLS\" ] && ! grep -qvE '^(workspace list|agent list)\$' \"\$HERDR_CALLS\""
+check "herdr was asked to list workspaces" "grep -qx 'workspace list' \"\$HERDR_CALLS\""
+check "herdr was asked to list agents" "grep -qx 'agent list' \"\$HERDR_CALLS\""
 check "gh was asked about the open branch" "grep -q -- '--head open' \"\$GH_CALLS\""
 
 [ -f "$skill" ] && grep -q '^name: worktree-prune$' "$skill" \
   && pass "skill has its name" || fail "skill has its name"
+
+check "the skill reads every live agent in a done workspace" "grep -qF 'agent read' \"\$skill\" && grep -qF 'every live agent in a' \"\$skill\""
+check "the skill moves a workspace to ask when an agent is mid-task or asks" "grep -qF 'mid-task' \"\$skill\" && grep -qF 'ends in a question' \"\$skill\""
+check "the skill writes the notes table under .scratch before removal" "grep -qF 'notes table' \"\$skill\" && grep -qF '.scratch/' \"\$skill\" && grep -qF 'remove' \"\$skill\""
 
 check "the skill and the script name no product or repository" \
   '! grep -qE "acme|theTestTube|fuxis|iching-kt|demo" "$skill" "$script"'

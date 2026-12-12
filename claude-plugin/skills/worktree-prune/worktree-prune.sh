@@ -3,9 +3,10 @@
 #
 # `audit` lists every herdr workspace that is a linked worktree, except task worktrees, as one
 # tab-separated line: workspace id, repository, checkout path, branch, changed-file count,
-# local-only commit count, in-base, pull requests, class.
+# local-only commit count, in-base, pull requests, agents, class.
 #
-# Read-only: it calls no mutating herdr command and writes nothing.
+# Read-only: it calls no mutating herdr command and writes nothing. It calls `herdr workspace
+# list` and `herdr agent list` only.
 #
 # Usage: worktree-prune.sh audit
 #
@@ -20,6 +21,10 @@
 #   `ask`      everything else, a clean checkout sitting at its base included.
 #
 # A checkout under a `*/worktrees/task-*` root is left out: the pipeline owns those.
+#
+# Agents are each live agent in the workspace as `kind · session id · title`, comma-separated,
+# empty when the workspace holds none. The class never depends on them: reading their screens and
+# downgrading a `done` workspace to `ask` is the agent's judgement, in SKILL.md.
 
 set -u
 
@@ -67,6 +72,16 @@ case $1 in audit) ;; *) usage ;; esac
 
 workspaces=$(herdr workspace list 2> /dev/null) || true
 [ -n "$workspaces" ] || exit 0
+
+# One `workspace_id<TAB>kind · session id · title` row per live agent. Empty when herdr reports
+# no agent, or none at all. The agent list is read once, before the workspace loop.
+agents=$(herdr agent list 2> /dev/null) || true
+agent_rows=$(printf '%s\n' "$agents" | jq -r '
+  .result.agents[]?
+  | [ .workspace_id,
+      ((.agent // .display_agent // "") + " · " + (.agent_session.value // "") + " · " + (.title // .terminal_title // ""))
+    ]
+  | @tsv' 2> /dev/null) || true
 
 rows=$(printf '%s\n' "$workspaces" | jq -r '
   .result.workspaces[]?
@@ -126,8 +141,10 @@ while IFS=$'\t' read -r workspace path; do
     class=done
   fi
 
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-    "$workspace" "$repo" "$path" "$branch" "$changed" "$localonly" "$in_base" "$prs" "$class"
+  agents_for=$(printf '%s\n' "$agent_rows" | awk -F '\t' -v w="$workspace" '$1 == w { if (n++) printf ", "; printf "%s", $2 } END { if (n) printf "\n" }')
+
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$workspace" "$repo" "$path" "$branch" "$changed" "$localonly" "$in_base" "$prs" "$agents_for" "$class"
 done <<< "$rows"
 
 exit 0
