@@ -34,6 +34,16 @@ printf '%s\n' "$*" >> "$HERDR_CALLS"
 case "$*" in
   "workspace list") cat "$HERDR_FIXTURE" ;;
   "agent list") cat "$HERDR_AGENTS" ;;
+  "worktree remove --workspace "*)
+    ws=${4:-}
+    path=$(jq -r --arg w "$ws" '.result.workspaces[] | select(.workspace_id == $w) | .worktree.checkout_path' "$HERDR_FIXTURE")
+    root=$(jq -r --arg w "$ws" '.result.workspaces[] | select(.workspace_id == $w) | .worktree.repo_root' "$HERDR_FIXTURE")
+    case $HERDR_REMOVE in
+      remove) git -C "$root" worktree remove "$path" ;;
+      noop) : ;;
+      leave-git) rm -rf "$path" ;;
+    esac
+    ;;
   *) echo "herdr: unexpected call: $*" >&2; exit 1 ;;
 esac
 STUB
@@ -70,6 +80,7 @@ seed_remote() { # <seed dir> <bare dir> <branch>
   git -C "$1" config user.email t@example.com
   git -C "$1" config user.name t
   echo base > "$1/base.txt"
+  printf '.scratch/\n' > "$1/.gitignore"
   git -C "$1" add -A
   git -C "$1" commit -q -m base
   git -C "$1" remote add origin "$2"
@@ -101,12 +112,14 @@ git -C "$a/wt-open" add -A
 git -C "$a/wt-open" commit -q -m open
 git -C "$a/wt-open" push -q origin open
 
-# w4 merged: a pushed branch with a merged pull request.
+# w4 merged: a pushed branch with a merged pull request, and a git-ignored `.scratch/` note.
 git -C "$a/main" worktree add -q "$a/wt-merged" -b merged
 echo merged > "$a/wt-merged/merged.txt"
 git -C "$a/wt-merged" add -A
 git -C "$a/wt-merged" commit -q -m merged
 git -C "$a/wt-merged" push -q origin merged
+mkdir -p "$a/wt-merged/.scratch"
+echo handoff > "$a/wt-merged/.scratch/handoff.md"
 
 # w5 ask: a clean checkout sitting at its base with no request.
 git -C "$a/main" worktree add -q "$a/wt-ask" -b ask
@@ -135,6 +148,13 @@ git -C "$b/main" push -q origin master
 mkdir -p "$work/spoolway/proj/worktrees"
 git -C "$a/main" worktree add -q "$work/spoolway/proj/worktrees/task-xyz" -b task-xyz
 
+# w10 merged: a second pushed branch with a merged pull request, for the remove cases.
+git -C "$a/main" worktree add -q "$a/wt-extra" -b extra
+echo extra > "$a/wt-extra/extra.txt"
+git -C "$a/wt-extra" add -A
+git -C "$a/wt-extra" commit -q -m extra
+git -C "$a/wt-extra" push -q origin extra
+
 # The hosted repository the checkouts point at, so the repository field can be read.
 git -C "$a/main" remote set-url origin git@github.com:acme/demo.git
 git -C "$b/main" remote set-url origin git@github.com:acme/master-demo.git
@@ -156,6 +176,7 @@ add_ws w6 "$a/wt-scratch" demo "$a/main" true
 add_ws w7 "$b/wt-m" master-demo "$b/main" true
 add_ws w8 "$a/main" demo "$a/main" false       # a checkout that is not a linked worktree
 add_ws w9 "$work/spoolway/proj/worktrees/task-xyz" demo "$a/main" true
+add_ws w10 "$a/wt-extra" demo "$a/main" true
 fixture="$fixture]}}"
 printf '%s\n' "$fixture" > "$work/herdr.json"
 jq -e . "$work/herdr.json" > /dev/null || { echo "worktree-prune: fixture is not JSON" >&2; exit 1; }
@@ -170,10 +191,12 @@ jq -e . "$work/agents.json" > /dev/null || { echo "worktree-prune: agents fixtur
 
 echo '[{"number":11,"state":"OPEN"}]' > "$work/fix/open.json"
 echo '[{"number":12,"state":"MERGED"}]' > "$work/fix/merged.json"
+echo '[{"number":13,"state":"MERGED"}]' > "$work/fix/extra.json"
 
 export PATH="$work/bin:$PATH"
 export HERDR_CALLS="$work/herdr.calls" HERDR_FIXTURE="$work/herdr.json" HERDR_AGENTS="$work/agents.json"
 export GH_CALLS="$work/gh.calls" GH_FIXTURE_DIR="$work/fix"
+export HERDR_REMOVE=remove
 
 # The state the audit must leave untouched.
 status_before=$(for d in "$a/wt-dirty" "$a/wt-local" "$a/wt-open" "$a/wt-merged" "$a/wt-ask" "$a/wt-scratch" "$b/wt-m"; do git -C "$d" status --porcelain; done)
@@ -224,5 +247,53 @@ check "the skill writes the notes table under .scratch before removal" "grep -qF
 
 check "the skill and the script name no product or repository" \
   '! grep -qE "acme|theTestTube|fuxis|iching-kt|demo" "$skill" "$script"'
+
+check "the skill asks the owner about each ask workspace through the question UI" "grep -qF 'question UI' \"\$skill\" && grep -qF 'the owner named' \"\$skill\""
+check "the skill keeps every refused workspace" "grep -qF 'refused' \"\$skill\" && grep -qF 'non-zero' \"\$skill\""
+
+# --- remove -----------------------------------------------------------------------------------
+
+removes() { grep -c '^worktree remove' "$HERDR_CALLS" 2> /dev/null || true; }
+git_has() { git -C "$1" worktree list --porcelain 2> /dev/null | grep -qF "worktree $2"; }
+
+# A pending workspace is refused, and herdr is never asked to remove it.
+: > "$HERDR_CALLS"
+bash "$script" remove w1 2> "$work/stderr"; st=$?
+check "remove refuses a pending workspace" "[ \$st -ne 0 ]"
+check "remove names the refused pending workspace" "grep -qF w1 \"$work/stderr\""
+check "remove calls no herdr worktree remove for a pending workspace" "[ \"\$(removes)\" = 0 ]"
+
+# An ask workspace is refused too.
+: > "$HERDR_CALLS"
+bash "$script" remove w5 2> "$work/stderr"; st=$?
+check "remove refuses an ask workspace" "[ \$st -ne 0 ]"
+check "remove calls no herdr worktree remove for an ask workspace" "[ \"\$(removes)\" = 0 ]"
+
+# A workspace that became dirty after the audit is re-read and refused.
+: > "$a/wt-extra/dirty-after.txt"
+: > "$HERDR_CALLS"
+bash "$script" remove w10 2> "$work/stderr"; st=$?
+check "remove re-checks and refuses one that became dirty after the audit" "[ \$st -ne 0 ]"
+check "remove calls no herdr worktree remove for a newly dirty workspace" "[ \"\$(removes)\" = 0 ]"
+
+# A done workspace is removed without --force, its .scratch/ archived first.
+: > "$HERDR_CALLS"
+bash "$script" remove w4 2> "$work/stderr"; st=$?
+check "remove removes a done workspace" "[ \$st -eq 0 ]"
+check "remove calls herdr worktree remove with the workspace id" "grep -qx 'worktree remove --workspace w4' \"\$HERDR_CALLS\""
+check "remove never passes --force" "! grep -q -- '--force' \"\$HERDR_CALLS\""
+check "remove leaves no directory behind" "[ ! -e \"$a/wt-merged\" ]"
+check "remove leaves no git worktree entry behind" "! git_has \"$a/main\" \"$a/wt-merged\""
+check "remove archives the .scratch/ file in the main checkout" "[ -f \"$a/main/.scratch/worktree-prune/w4/handoff.md\" ]"
+
+# A removal that leaves the directory behind is a failure.
+: > "$HERDR_CALLS"
+HERDR_REMOVE=noop bash "$script" remove w7 2> "$work/stderr"; st=$?
+check "remove reports a directory that survived as a failure" "[ \$st -ne 0 ] && grep -qF survived \"$work/stderr\""
+
+# A removal that leaves the git worktree entry behind is a failure.
+: > "$HERDR_CALLS"
+HERDR_REMOVE=leave-git bash "$script" remove w7 2> "$work/stderr"; st=$?
+check "remove reports a git worktree entry that survived as a failure" "[ \$st -ne 0 ] && grep -qF 'git' \"$work/stderr\""
 
 [ "$failures" -eq 0 ]

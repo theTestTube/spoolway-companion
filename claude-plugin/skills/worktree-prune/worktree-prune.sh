@@ -5,10 +5,16 @@
 # tab-separated line: workspace id, repository, checkout path, branch, changed-file count,
 # local-only commit count, in-base, pull requests, agents, class.
 #
-# Read-only: it calls no mutating herdr command and writes nothing. It calls `herdr workspace
-# list` and `herdr agent list` only.
+# `remove <workspace>...` re-reads each named workspace and refuses any that is not `done`, with
+# a non-zero exit and the workspace named. Each `done` one has its non-empty `.scratch/` archived
+# into the main checkout, is removed through `herdr worktree remove --workspace <id>` (never
+# `--force`), and is confirmed gone from the filesystem and from git's worktree list.
+#
+# Read-only except `remove`: `audit` calls no mutating herdr command and writes nothing. Both call
+# `herdr workspace list` and `herdr agent list`; `audit` calls nothing else.
 #
 # Usage: worktree-prune.sh audit
+#        worktree-prune.sh remove <workspace>...
 #
 # A branch detached from its name is printed as its short commit. The repository is
 # `OWNER/REPO`, read from the checkout's `origin` URL, and empty when it is not a hosted
@@ -24,17 +30,31 @@
 #
 # Agents are each live agent in the workspace as `kind · session id · title`, comma-separated,
 # empty when the workspace holds none. The class never depends on them: reading their screens and
-# downgrading a `done` workspace to `ask` is the agent's judgement, in SKILL.md.
+# downgrading a `done` workspace to `ask` is the agent's judgement, in SKILL.md. `remove` archives
+# each removed checkout's `.scratch/` under the main checkout's `.scratch/worktree-prune/<id>/`.
 
 set -u
 
 usage() {
   echo "usage: worktree-prune.sh audit" >&2
+  echo "       worktree-prune.sh remove <workspace>..." >&2
   exit 64
 }
 
 require() {
   command -v "$1" > /dev/null || { echo "worktree-prune: $1 is not on PATH" >&2; exit 1; }
+}
+
+# workspace_rows: one `<workspace id><TAB><checkout path><TAB><main checkout>` line per herdr
+# workspace that is a linked worktree. Read-only; one `herdr workspace list` call.
+workspace_rows() {
+  local workspaces
+  workspaces=$(herdr workspace list 2> /dev/null) || return 0
+  printf '%s\n' "$workspaces" | jq -r '
+    .result.workspaces[]?
+    | select(.worktree.is_linked_worktree == true)
+    | [.workspace_id, (.worktree.checkout_path // ""), (.worktree.repo_root // "")]
+    | @tsv' 2> /dev/null
 }
 
 # repo_of <url>: `OWNER/REPO` from an origin URL, nothing when it is not a hosted repository.
@@ -63,37 +83,19 @@ changed_outside_scratch() {
   printf '%s\n' "$count"
 }
 
-require herdr
-require jq
-require git
+# main_checkout <path> <repo_root>: the main checkout of the repository a worktree belongs to.
+# herdr's `repo_root` when it gave one, else the parent of the checkout's git common directory.
+main_checkout() {
+  local path=$1 root=$2
+  if [ -n "$root" ]; then printf '%s\n' "$root"; return; fi
+  dirname "$(git -C "$path" rev-parse --path-format=absolute --git-common-dir 2> /dev/null)"
+}
 
-[ $# -ge 1 ] || usage
-case $1 in audit) ;; *) usage ;; esac
-
-workspaces=$(herdr workspace list 2> /dev/null) || true
-[ -n "$workspaces" ] || exit 0
-
-# One `workspace_id<TAB>kind · session id · title` row per live agent. Empty when herdr reports
-# no agent, or none at all. The agent list is read once, before the workspace loop.
-agents=$(herdr agent list 2> /dev/null) || true
-agent_rows=$(printf '%s\n' "$agents" | jq -r '
-  .result.agents[]?
-  | [ .workspace_id,
-      ((.agent // .display_agent // "") + " · " + (.agent_session.value // "") + " · " + (.title // .terminal_title // ""))
-    ]
-  | @tsv' 2> /dev/null) || true
-
-rows=$(printf '%s\n' "$workspaces" | jq -r '
-  .result.workspaces[]?
-  | select(.worktree.is_linked_worktree == true)
-  | [.workspace_id, (.worktree.checkout_path // "")]
-  | @tsv' 2> /dev/null) || true
-[ -n "$rows" ] || exit 0
-
-while IFS=$'\t' read -r workspace path; do
-  [ -n "$path" ] || continue
-  case $path in */worktrees/task-*) continue ;; esac
-  [ -d "$path" ] || continue
+# inspect <path>: read a checkout and print its audit fields as one line, read-only, separated by
+# the ASCII unit separator so an empty field keeps its place: repository, branch, changed files,
+# local-only commits, in-base, requests, class.
+inspect() {
+  local path=$1 branch changed localonly base_ref in_base at_base url repo prs prjson class
 
   branch=$(git -C "$path" rev-parse --abbrev-ref HEAD 2> /dev/null) || branch=""
   if [ -z "$branch" ] || [ "$branch" = "HEAD" ]; then
@@ -141,10 +143,122 @@ while IFS=$'\t' read -r workspace path; do
     class=done
   fi
 
-  agents_for=$(printf '%s\n' "$agent_rows" | awk -F '\t' -v w="$workspace" '$1 == w { if (n++) printf ", "; printf "%s", $2 } END { if (n) printf "\n" }')
+  printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\n' \
+    "$repo" "$branch" "$changed" "$localonly" "$in_base" "$prs" "$class"
+}
 
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-    "$workspace" "$repo" "$path" "$branch" "$changed" "$localonly" "$in_base" "$prs" "$agents_for" "$class"
-done <<< "$rows"
+# cmd_audit: print the table described at the top of this file. Writes nothing.
+cmd_audit() {
+  local agents agent_rows rows workspace path root line
+  local repo branch changed localonly in_base prs class agents_for
 
-exit 0
+  agents=$(herdr agent list 2> /dev/null) || true
+  agent_rows=$(printf '%s\n' "$agents" | jq -r '
+    .result.agents[]?
+    | [ .workspace_id,
+        ((.agent // .display_agent // "") + " · " + (.agent_session.value // "") + " · " + (.title // .terminal_title // ""))
+      ]
+    | @tsv' 2> /dev/null) || true
+
+  rows=$(workspace_rows)
+  [ -n "$rows" ] || exit 0
+
+  while IFS=$'\t' read -r workspace path root; do
+    [ -n "$path" ] || continue
+    case $path in */worktrees/task-*) continue ;; esac
+    [ -d "$path" ] || continue
+
+    line=$(inspect "$path")
+    IFS=$'\x1f' read -r repo branch changed localonly in_base prs class <<< "$line"
+
+    agents_for=$(printf '%s\n' "$agent_rows" | awk -F '\t' -v w="$workspace" '$1 == w { if (n++) printf ", "; printf "%s", $2 } END { if (n) printf "\n" }')
+
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+      "$workspace" "$repo" "$path" "$branch" "$changed" "$localonly" "$in_base" "$prs" "$agents_for" "$class"
+  done <<< "$rows"
+
+  exit 0
+}
+
+# cmd_remove <workspace>...: remove only `done` workspaces, keeping their `.scratch/`. Every
+# named workspace is re-read first, so one that changed since the audit is refused. A workspace
+# that is not `done` is named on stderr and skipped; the exit is non-zero when any was refused.
+cmd_remove() {
+  local ws path root class main rows status=0
+  [ $# -ge 1 ] || usage
+  rows=$(workspace_rows)
+
+  for ws in "$@"; do
+    path=$(printf '%s\n' "$rows" | awk -F '\t' -v w="$ws" '$1 == w { print $2; exit }')
+    root=$(printf '%s\n' "$rows" | awk -F '\t' -v w="$ws" '$1 == w { print $3; exit }')
+
+    if [ -z "$path" ]; then
+      echo "worktree-prune: $ws is not a linked worktree; kept" >&2
+      status=1
+      continue
+    fi
+    case $path in
+      */worktrees/task-*) echo "worktree-prune: $ws is a task worktree at $path; kept" >&2; status=1; continue ;;
+    esac
+    if [ ! -d "$path" ]; then
+      echo "worktree-prune: $ws has no checkout at $path; kept" >&2
+      status=1
+      continue
+    fi
+
+    class=$(inspect "$path" | cut -d $'\x1f' -f7)
+    if [ "$class" != done ]; then
+      echo "worktree-prune: $ws at $path is $class, not done; kept" >&2
+      status=1
+      continue
+    fi
+
+    main=$(main_checkout "$path" "$root")
+
+    if [ -n "$(find "$path/.scratch" -mindepth 1 -print -quit 2> /dev/null)" ]; then
+      if [ -z "$main" ]; then
+        echo "worktree-prune: $ws has a .scratch/ and no main checkout to archive it into; kept" >&2
+        status=1
+        continue
+      fi
+      mkdir -p "$main/.scratch/worktree-prune/$ws" \
+        && cp -R "$path/.scratch/." "$main/.scratch/worktree-prune/$ws/" || {
+          echo "worktree-prune: $ws .scratch/ did not archive into $main; kept" >&2
+          status=1
+          continue
+        }
+    fi
+
+    if ! herdr worktree remove --workspace "$ws"; then
+      echo "worktree-prune: herdr did not remove $ws at $path" >&2
+      status=1
+      continue
+    fi
+
+    if [ -e "$path" ]; then
+      echo "worktree-prune: $ws directory $path survived its removal" >&2
+      status=1
+      continue
+    fi
+    if [ -n "$main" ] && git -C "$main" worktree list --porcelain 2> /dev/null | grep -qF "worktree $path"; then
+      echo "worktree-prune: $ws is still in git's worktree list of $main" >&2
+      status=1
+      continue
+    fi
+
+    echo "worktree-prune: removed $ws at $path"
+  done
+
+  exit $status
+}
+
+require herdr
+require jq
+require git
+
+[ $# -ge 1 ] || usage
+case $1 in
+  audit) cmd_audit ;;
+  remove) shift; cmd_remove "$@" ;;
+  *) usage ;;
+esac

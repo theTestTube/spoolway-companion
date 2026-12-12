@@ -1,12 +1,14 @@
 ---
 name: worktree-prune
-description: Use when the owner asks to audit the worktree workspaces a terminal session manager holds. Lists every linked-worktree workspace with its state and live agents, so the worked-out ones can be offered for removal. Read-only.
+description: Use when the owner asks to audit or remove the worktree workspaces a terminal session manager holds. Lists every linked-worktree workspace with its state and live agents, then removes only the finished ones the owner names, keeping their .scratch/.
 ---
 
 # worktree-prune
 
 `audit` lists every workspace that is a linked worktree, except task worktrees, as one
 tab-separated line. It writes nothing and runs no mutating command.
+
+## Audit
 
 1. Run `bash <this skill's base directory>/worktree-prune.sh audit`.
 2. Show the person the table. One line per workspace, these fields in order:
@@ -41,3 +43,21 @@ tab-separated line. It writes nothing and runs no mutating command.
    whether a workspace is safe to remove. A `pending` or `ask` workspace is kept.
 7. The base is each checkout's `origin/HEAD`, read from the checkout, never a fixed branch name.
    A checkout under a `*/worktrees/task-*` root is left out of the table: the pipeline owns those.
+
+## Remove
+
+`remove` takes workspace ids, re-reads each one, and removes only the `done` ones.
+
+1. After the notes table is written, ask the owner about every `ask` workspace in the table
+   through the question UI, one question naming the workspace, its checkout and what closing it
+   would end. Completion criterion: each `ask` workspace has an answer.
+2. Run `bash <this skill's base directory>/worktree-prune.sh remove <workspace>…` with the
+   `done` workspaces plus only the `ask` workspaces the owner named. Never pass a workspace the
+   owner did not name, and never pass `--force` to anything.
+3. `remove` re-classifies each named workspace at the moment it runs, so one that became dirty
+   since the audit is refused; it never removes a `pending` or `ask` workspace. The exit is
+   non-zero when any named workspace was refused.
+4. Each removed workspace has its non-empty `.scratch/` archived under the main checkout's
+   `.scratch/worktree-prune/<workspace>/` before the worktree goes. Say that path to the owner.
+   A removal that leaves the directory or the git worktree entry behind is reported on stderr as
+   a failure.
