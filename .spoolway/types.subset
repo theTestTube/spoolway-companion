@@ -36,3 +36,4 @@ scripts/spoolway/materializing-gates.sh
 scripts/spoolway/materializing-handover.sh
 scripts/spoolway/pins.sh
 scripts/spoolway/run-report.sh
+scripts/spoolway/stale-pages.sh

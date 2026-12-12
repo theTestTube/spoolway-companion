@@ -32,8 +32,8 @@
 #   3. Show the gate RED once on a deliberately broken input before the slice relies on it.
 #
 # The one gate here is `machine-keys`, which CI and the Developing pipeline's `checks` step run.
-# This repository keeps no pages, so it has no `stale-pages` gate: scripts/spoolway/pins.sh passes
-# at once while .spoolway/companion.env names no PAGES_DIR.
+# The wiki's stale-pages gate is not a slice gate: it ships as `scripts/spoolway/stale-pages.sh`,
+# which `scripts/spoolway/pins.sh` runs in records mode (`PAGES_DIR` in .spoolway/companion.env).
 
 set -euo pipefail
 

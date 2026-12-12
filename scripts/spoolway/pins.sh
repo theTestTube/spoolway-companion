@@ -8,7 +8,7 @@
 #   PAGES_DIR             the directory of the pages, relative to the repository root. Unset, every
 #                         mode says so and passes at once.
 #   PAGES_GATE            the command that reports stale pages, in the record contract below
-#                         (default `scripts/gates/run.sh stale-pages`). It reads STALE_PAGES_RECORDS,
+#                         (default `scripts/spoolway/stale-pages.sh`). It reads STALE_PAGES_RECORDS,
 #                         STALE_PAGES_SCOPE and STALE_PAGES_BASE.
 #   PAGES_LOG             the log a page compile appends to (default: none, no edit-by-hand check).
 #   PAGES_COMPILE_PATTERN the sed pattern that, at the start of a log line the branch added,
@@ -98,7 +98,7 @@ if [ -z "$PAGES_DIR" ]; then
   echo "$mode: no pages directory is named (PAGES_DIR in .spoolway/companion.env), passing at once"
   exit 0
 fi
-PAGES_GATE=$(companion_env PAGES_GATE 'scripts/gates/run.sh stale-pages')
+PAGES_GATE=$(companion_env PAGES_GATE 'scripts/spoolway/stale-pages.sh')
 PAGES_LOG=$(companion_env PAGES_LOG)
 PAGES_COMPILE_PATTERN=$(companion_env PAGES_COMPILE_PATTERN '## \[[0-9-]*\] compile | ')
 PAGES_COMMIT_PREFIX=$(companion_env PAGES_COMMIT_PREFIX 'docs(pages):')

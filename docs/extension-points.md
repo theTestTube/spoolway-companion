@@ -54,7 +54,7 @@ directory, trailing blanks, a leading `./` and a trailing `/` taken off. It does
 | Key | Read by | Meaning | Without it |
 |---|---|---|---|
 | `PAGES_DIR` | `pins.sh`, the prompts | the directory of pages that cite code and carry drift pins, relative to the root | no page step runs; every `pins.sh` mode says so and passes at once |
-| `PAGES_GATE` | `pins.sh` | the command that reports stale pages ([Pages](#pages)) | `scripts/gates/run.sh stale-pages` |
+| `PAGES_GATE` | `pins.sh` | the command that reports stale pages ([Pages](#pages)) | `scripts/spoolway/stale-pages.sh` |
 | `PAGES_LOG` | `pins.sh` | the log a page compile appends to | none: no check that a recompiled page was compiled, not edited by hand |
 | `PAGES_COMPILE_PATTERN` | `pins.sh` | the `sed` pattern that, at the start of a log line the branch added, precedes the compiled page names | `## \[[0-9-]*\] compile \| ` (quote it in the file: it ends in a blank) |
 | `PAGES_COMMIT_PREFIX` | `pins.sh` | the subject prefix of the pin commit | `docs(pages):` |
@@ -244,9 +244,12 @@ is owed by `branch`, and 0 (`=== GREEN`) when its red records are all owed by `b
 runs the gate again after moving the pins and fails on a non-zero exit. It never moves the pin of a
 page owed by `base`.
 
-A consumer without a wiki names `scripts/spoolway/stale-pages-stub.sh` as `PAGES_GATE`: it answers
-the records mode with an empty page set and GREEN. The record the lanes write is `stale-pages.md`
-in the task's scratch space, one line per page:
+A consumer with pages may take the shipped `scripts/spoolway/stale-pages.sh` as its `PAGES_GATE`,
+the default a consumer may take: it reads `PAGES_DIR`, speaks the record contract above, and names
+no project, product or repository. A consumer without a wiki names
+`scripts/spoolway/stale-pages-stub.sh` as `PAGES_GATE`: it answers the records mode with an empty
+page set and GREEN. The record the lanes write is `stale-pages.md` in the task's scratch space, one
+line per page:
 
 ```text
 <page slug> | holds | <commit the page was read at> | <why the page still says what the code does>

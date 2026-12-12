@@ -118,7 +118,7 @@ with no changes creates no branch.
 With changes, the bump commits on `spoolway-companion-<rev>` and then leaves nothing behind:
 
 - **Pages.** When `.spoolway/companion.env` names `PAGES_DIR`, `setup.sh pages <checkout>` asks the
-  consumer's `PAGES_GATE` (records mode, default `scripts/gates/run.sh stale-pages`) which pages
+  consumer's `PAGES_GATE` (records mode, default `scripts/spoolway/stale-pages.sh`) which pages
   are red, with the `git diff <pin> -- <paths>` to read. The skill reads each against its page;
   `setup.sh pin-pages <checkout> <slug>...` moves the pin of those that still hold (one commit,
   `verified_commit` and `verified:` alone), and a page that no longer holds is recompiled through the
