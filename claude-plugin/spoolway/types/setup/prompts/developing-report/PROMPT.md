@@ -20,9 +20,13 @@ narrows the skill to this pipeline.
   pass at once, ignoring the skill's text. Read this first.
 - `## Status Log` and `## Handoff` in the task file: every transition, and what each step passed
   on.
-- The transcripts of the earlier lanes of this task. They are the `.jsonl` files under
-  `~/.claude/projects/<dir>/`, where `<dir>` is `$SPOOLWAY_WORKTREE` with every `/` and `.`
-  turned into `-`. List them newest first: the newest is your own session, still being written, so read the others.
+- The transcripts of the earlier lanes of this task. A Claude lane writes them as the `.jsonl`
+  files under `~/.claude/projects/<dir>/`, where `<dir>` is `$SPOOLWAY_WORKTREE` with every `/`
+  and `.` turned into `-`. A pi lane writes them under `~/.pi/agent/sessions/`, in the directory
+  that holds `$PI_SESSION_FILE`, named `$SPOOLWAY_WORKTREE` with its leading `/` dropped and
+  every `/`, `\` and `:` turned into `-`, wrapped in `--`. Read the store the lane's agent
+  writes: list it newest first and read the others, since the newest is your own session, still
+  being written. A command step has no session: its evidence is the step logs.
 
 ## How to do it here
 
