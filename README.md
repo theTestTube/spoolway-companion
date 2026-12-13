@@ -23,6 +23,8 @@ The project's vocabulary is in [GLOSSARY.md](GLOSSARY.md).
   - `skills/spoolway-repair/` (`/spoolway-companion:spoolway-repair <task-id>`) repairs a stuck task.
   - `skills/gh-report/` (`/spoolway-companion:gh-report owner/repo ...`) writes one HTML page of issue
     line charts (created and open, 2 weeks and 3 months) for a list of repositories, read-only.
+  - `skills/worktree-prune/` (`/spoolway-companion:worktree-prune`) audits the workspace
+    manager's linked worktrees and classes each one, read-only.
   - `hooks/pin-drift` warns when the installed plugin is not the revision the consumer's
     `.spoolway/plugin.lock` records.
   - `spoolway/types/` is the one definition of the pipeline types.
