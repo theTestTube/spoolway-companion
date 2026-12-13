@@ -8,6 +8,17 @@
       "name": "spoolway-companion",
       "source": "./claude-plugin",
       "description": "Pipeline types, hooks and skills for running coding agents through spoolway."
+    },
+    {
+      "name": "wiki",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/nvk/llm-wiki.git",
+        "path": "claude-plugin",
+        "ref": "v0.24.4",
+        "sha": "7c94c9bf2968f17deb496b285db0afdb610a01d9"
+      },
+      "description": "The companion's own wiki of design decisions and generic harness lessons."
     }
   ]
 }

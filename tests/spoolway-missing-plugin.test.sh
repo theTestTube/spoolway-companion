@@ -19,10 +19,16 @@ check() { if eval "$2"; then pass "$1"; else fail "$1" "${3:-}"; fi; }
 
 # --- This repository is the catalogue -------------------------------------------------------
 
-check "the catalogue is named spoolway-companion and lists the one plugin" \
-  '[ "$(jq -r .name "$repo/.claude-plugin/marketplace.json")" = spoolway-companion ] && [ "$(jq -r "[.plugins[].name] | join(\",\")" "$repo/.claude-plugin/marketplace.json")" = spoolway-companion ]'
+check "the catalogue is named spoolway-companion and lists the companion and the wiki plugin" \
+  '[ "$(jq -r .name "$repo/.claude-plugin/marketplace.json")" = spoolway-companion ] && [ "$(jq -r "[.plugins[].name] | join(\",\")" "$repo/.claude-plugin/marketplace.json")" = "spoolway-companion,wiki" ]'
+check "the wiki plugin is a git-subdir source at nvk/llm-wiki pinned by a full sha" \
+  'jq -e ".plugins[] | select(.name == \"wiki\") | .source | .source == \"git-subdir\" and .url == \"https://github.com/nvk/llm-wiki.git\" and .path == \"claude-plugin\" and .ref == \"v0.24.4\" and (.sha | test(\"^[0-9a-f]{40}$\"))" "$repo/.claude-plugin/marketplace.json" > /dev/null'
 check "this repository's settings hold the github pointer and the id, no inline marketplace, no plugin list, no sha" \
   '[ "$(jq -r ".extraKnownMarketplaces[\"spoolway-companion\"].source | [.source, .repo] | join(\" \")" "$repo/.claude/settings.json")" = "github theTestTube/spoolway-companion" ] && ! grep -qE "\"(sha|plugins)\"|\"settings\"" "$repo/.claude/settings.json" && jq -e ".enabledPlugins[\"spoolway-companion@spoolway-companion\"]" "$repo/.claude/settings.json" > /dev/null'
+check "this repository's settings enable the wiki plugin and name no other catalogue" \
+  'jq -e ".enabledPlugins[\"wiki@spoolway-companion\"] and (.extraKnownMarketplaces | keys == [\"spoolway-companion\"])" "$repo/.claude/settings.json" > /dev/null'
+check "the empty .wiki/ skeleton the wiki plugin lints is present" \
+  '[ -f "$repo/.wiki/_index.md" ] && [ -f "$repo/.wiki/config.md" ] && [ -f "$repo/.wiki/schema.md" ] && [ -f "$repo/.wiki/log.md" ] && [ -f "$repo/.wiki/raw/_index.md" ] && [ -f "$repo/.wiki/wiki/_index.md" ] && [ -f "$repo/.wiki/output/_index.md" ] && [ -d "$repo/.wiki/inbox/.processed" ]'
 check "no tracked file but the tests declares an inline marketplace" \
   '[ -z "$(cd "$repo" && git grep -lE "\"source\": *\"settings\"" -- . ":!tests" ":!README.md" ":!docs")" ]'
 

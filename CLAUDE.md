@@ -11,5 +11,7 @@ Body optional. No AI attribution ("Claude", "AI", "agent"); human `Co-Authored-B
 
 ## Content rule
 
-Generic only: no product name, domain doctrine, knowledge-base pages or quoted third-party text
-(CONTRIBUTING.md). A consumer's specifics go behind an extension point (README).
+Generic only: no product name, domain doctrine, knowledge-base pages outside its own `.wiki/`, or
+quoted third-party text (CONTRIBUTING.md). That wiki holds only the companion's design decisions
+and generic lessons on the harness's failures. A consumer's specifics go behind an extension point
+(README).

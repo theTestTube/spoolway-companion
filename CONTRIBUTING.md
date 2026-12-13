@@ -10,7 +10,9 @@ The companion is generic. It carries:
 
 - no domain knowledge of any project that consumes it: no doctrine, glossary or rules of a
   product, and no product name;
-- no pages of a knowledge base (wiki or otherwise): a consumer keeps its own;
+- no pages of a knowledge base (wiki or otherwise) outside its own `.wiki/`: that wiki holds only
+  the companion's design decisions and generic lessons on the harness's failures, never a
+  consumer's domain knowledge, a product name or quoted third-party text;
 - no quoted third-party text: a dependency is named and linked, never copied in.
 
 A behaviour one consumer needs goes behind an extension point (see the README), not into the

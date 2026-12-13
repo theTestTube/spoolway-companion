@@ -887,7 +887,7 @@ gate_records() {
   pages_dir=$(env_val PAGES_DIR); pages_dir=${pages_dir#./}; pages_dir=${pages_dir%/}
   gate_out= gate_rc=0
   [ -n "$pages_dir" ] || return 0
-  gate=$(env_val PAGES_GATE 'scripts/gates/run.sh stale-pages')
+  gate=$(env_val PAGES_GATE 'scripts/spoolway/stale-pages.sh')
   gate_out=$(cd "$consumer" && STALE_PAGES_RECORDS=1 env -u STALE_PAGES_SCOPE -u STALE_PAGES_BASE bash -c "$gate" 2>&1) || gate_rc=$?
 }
 
