@@ -246,8 +246,8 @@ types, written by the plugin at the revision it records in `.spoolway/plugin.loc
 - **A consumer that runs only some of the types** declares them in `.spoolway/types.subset`, one
   consumer path per line (`#` starts a comment, blank lines are ignored). `types.sh write` then
   writes, locks and deletes only those paths, and refuses a path the shipped `types.manifest` does
-  not list. The file belongs to the consumer and the plugin never writes it; without it every path
-  is taken.
+  not list. The file belongs to the consumer: `types.sh` never writes it, and the setup skill adds
+  only the paths a later revision ships that it lacks; without it every path is taken.
 - The pipeline files are identical in every consumer. A repository's differences live behind the
   extension points above.
 
