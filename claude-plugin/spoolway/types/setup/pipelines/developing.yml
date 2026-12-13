@@ -165,7 +165,7 @@ steps:
     on_pass: merge
 
   # Run reports. The objective signals and their thresholds are these flags and nothing
-  # else: the script refuses to run without every one, and no lane weighs them.
+  # else: the script refuses to run without every required one, and no lane weighs them.
   #   --blocks 1                the task touched `blocked` at least once
   #   --implement-arrivals 3    the loop on `implement` was spent: the first pass and both returns,
   #                             unless every later lap repaired the finding it was sent back for
