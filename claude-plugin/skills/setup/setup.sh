@@ -15,6 +15,8 @@
 #   setup.sh bump-finish <checkout>          after the pull request is merged or closed: delete the
 #                                            remote and local branch and the checkout; refuses while open
 #   setup.sh memex plan|apply <answers>      the machine, not the checkout: memex's config and index timer
+#   setup.sh prune [--dry-run]               drop the stale project-scope install records Claude Code
+#                                            leaves behind, with a timestamped backup and an atomic write
 #   setup.sh spoolway-version [<version>]    the spoolway update road: As-Is, copies, To-Be, direction
 #   setup.sh gap <to>                        releases in between, their notes and migrations, under ./.scratch/
 #   setup.sh probe <version>                 download and hash-check the To-Be binary; installs nothing
@@ -69,7 +71,7 @@ installed=$config_dir/plugins/installed_plugins.json
 
 die() { echo "spoolway-setup: $*" >&2; exit 1; }
 usage() {
-  echo "usage: setup.sh detect [<consumer>] | plan|apply <answers> [<consumer>] | labels <owner/repo> [--create] | bump [<consumer>] | pages <checkout> | pin-pages <checkout> <slug>... | bump-pr <checkout> | bump-finish <checkout> | memex plan|apply <answers> | spoolway-version [<version>] | gap <to> | probe <version> | probe-run [<dir>] | queue-snapshot | discover | salvage <task> | fresh-id <id>..." >&2
+  echo "usage: setup.sh detect [<consumer>] | plan|apply <answers> [<consumer>] | labels <owner/repo> [--create] | bump [<consumer>] | pages <checkout> | pin-pages <checkout> <slug>... | bump-pr <checkout> | bump-finish <checkout> | memex plan|apply <answers> | prune [--dry-run] | spoolway-version [<version>] | gap <to> | probe <version> | probe-run [<dir>] | queue-snapshot | discover | salvage <task> | fresh-id <id>..." >&2
   exit 64
 }
 say() { printf '%s\n' "$*"; }
@@ -232,6 +234,33 @@ subset_for() {
       *) echo "$path" ;;
     esac
   done
+}
+
+# subset_reconcile [<install root>]: a consumer with a types.subset takes every path subset_for
+# names and the subset lacks. The subset is the consumer's own, so its comments and its order stay
+# and the missing paths are appended; a path it names that subset_for does not is left as it is.
+# A path the install's types.manifest does not ship is never added, so a subset the install has
+# outgrown is not made worse (the pin-drift hook names those for a person). Sets subset_changed
+# when it added any, so take_types takes the types again whatever the lock's revision. Nothing
+# when the consumer has no subset, and nothing written in a plan.
+subset_changed=0
+subset_reconcile() {
+  local root=${1:-} manifest= p have
+  subset_changed=0
+  [ -f "$consumer/$SUBSET" ] || return 0
+  [ -n "$root" ] && [ -r "$root/spoolway/types.manifest" ] && manifest=$root/spoolway/types.manifest
+  have=$({ grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$consumer/$SUBSET" || true; } \
+    | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+  for p in $(subset_for); do
+    grep -qxF -- "$p" <<<"$have" && continue
+    [ -n "$manifest" ] && ! cut -f2 "$manifest" | grep -qxF -- "$p" && continue
+    subset_changed=1
+    act "added $p to $SUBSET"
+    [ $dry = 1 ] && continue
+    printf '%s\n' "$p" >> "$consumer/$SUBSET"
+  done
+  [ "$subset_changed" = 0 ] && note "kept $SUBSET: present"
+  return 0
 }
 
 tracker_doc() {
@@ -420,9 +449,12 @@ take_types() {
   if [ -n "$old" ]; then note "kept the types: they belong to the $old plugin; its cut-over is its own work, so plugin.lock and its gate are untouched"; return; fi
   rev=$(record "$PLUGIN@$MARKETPLACE" gitCommitSha)
   lock_rev=$( [ -f "$consumer/$LOCK" ] && sed -n 's/^revision //p' "$consumer/$LOCK" | head -n 1 || true)
-  if [ -n "$rev" ] && [ "$lock_rev" = "$rev" ]; then note "kept the types: $LOCK is at ${rev:0:12}"; return; fi
   root=$(record "$PLUGIN@$MARKETPLACE" installPath)
-  if [ -n "$root" ] && same_types "$root"; then
+  # A subset the install's types have outgrown is reconciled before the revision shortcut: a path
+  # subset_for takes and the subset lacks is taken now, whatever the lock's revision.
+  subset_reconcile "$root"
+  if [ -n "$rev" ] && [ "$lock_rev" = "$rev" ] && [ "$subset_changed" = 0 ]; then note "kept the types: $LOCK is at ${rev:0:12}"; return; fi
+  if [ "$subset_changed" = 0 ] && [ -n "$root" ] && same_types "$root"; then
     types_same=1
     note "kept the types: the plugin's types are unchanged at ${rev:0:12}, so $LOCK stays at ${lock_rev:0:12}"
     return
@@ -476,10 +508,10 @@ apply() {
     if [ -n "$(answer worktree_root)" ]; then put_env EXTRA_WORKTREE_ROOT "$(answer worktree_root)"
     else note "to do: topology is multi and worktree_root is empty; set EXTRA_WORKTREE_ROOT in $ENV_FILE"; fi
   fi
-  # (2) pipelines
+  # (2) pipelines. An existing subset is reconciled inside take_types, which needs the install's
+  # manifest to know what it may add.
   if [ -n "$(answer pipelines)" ] && [ "$(answer pipelines)" != all ] && [ -z "$old" ]; then
-    if [ -e "$consumer/$SUBSET" ]; then note "kept $SUBSET: present"
-    else { echo "# The companion paths this consumer takes; see types.sh."; subset_for; } | put_text "$SUBSET"; fi
+    if [ ! -e "$consumer/$SUBSET" ]; then { echo "# The companion paths this consumer takes; see types.sh."; subset_for; } | put_text "$SUBSET"; fi
   fi
   # (3) issue tracking
   tracking=$(answer issue_tracking)
@@ -966,6 +998,91 @@ bump_finish() {
   say "pull request	$state	deleted $bump_branch on origin and here, and the checkout $co"
 }
 
+# --- prune ------------------------------------------------------------------------------------
+
+# prune [--dry-run]: drop the stale project-scope install records Claude Code leaves in
+# installed_plugins.json. A plugin that has a user-scope record keeps only that record; a plugin
+# that has none keeps a project record only while its projectPath still exists. The file is backed
+# up to a timestamped .bak-prune-<ts> before any change, the new file goes through a temporary file
+# and a rename, and the run is refused, writing nothing, when the result would leave a plugin with
+# no record at all. --dry-run prints and writes nothing, not even a backup. It never reads or edits
+# a .claude/settings.json.
+prune() {
+  local mode=${1:-} dry=0 paths live p v result empty id rev state path n ts bak tmp
+
+  case $mode in
+    "") ;;
+    --dry-run) dry=1 ;;
+    *) usage ;;
+  esac
+  [ -f "$installed" ] || { say "nothing to prune"; return 0; }
+  command -v jq > /dev/null || die "jq is not installed"
+
+  # live: a JSON object mapping each project path to whether it still exists. jq reads no
+  # filesystem, so the existence test is done here and passed in.
+  paths=$(jq -r '[.plugins[]?[]? | select(.scope == "project") | .projectPath // empty] | unique[]' "$installed") || die "could not read $installed"
+  live='{}'
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    if [ -e "$p" ]; then v=true; else v=false; fi
+    live=$(jq -c --arg k "$p" --argjson v "$v" '. + {($k): $v}' <<<"$live")
+  done <<<"$paths"
+
+  result=$(jq -c --argjson live "$live" '
+    def dropit($u; $r):
+      if $u then $r.scope == "project"
+      else ($r.scope == "project" and (($live[$r.projectPath // ""] // false) | not)) end;
+    . as $root
+    | (.plugins // {}) as $p
+    | reduce ($p | keys_unsorted[]) as $id
+        ({plugins: {}, dropped: [], empty: []};
+         ($p[$id] // []) as $rs
+         | (any($rs[]; .scope == "user")) as $u
+         | ($rs | map(select(dropit($u; .)))) as $drop
+         | ($rs | map(select(dropit($u; .) | not))) as $keep
+         | .plugins[$id] = $keep
+         | .dropped += [$drop[] | {
+             id: $id,
+             revision: (.gitCommitSha // .version // ""),
+             state: (if (.projectPath // "") != "" and ($live[.projectPath] // false) then "live" else "missing" end),
+             path: (.projectPath // "")
+           }]
+         | if ($rs | length) > 0 and ($keep | length) == 0 then .empty += [$id] else . end) as $acc
+    | {doc: ($root | .plugins = $acc.plugins), dropped: $acc.dropped, empty: $acc.empty}
+  ' "$installed") || die "could not read $installed"
+
+  empty=$(jq -r '.empty[]' <<<"$result")
+  if [ -n "$empty" ]; then
+    while IFS= read -r id; do
+      if [ -n "$id" ]; then say "refuse	$id	pruning would leave it with no record at all"; fi
+    done <<<"$empty"
+    die "refused: the result would leave a plugin with no record; nothing was written"
+  fi
+
+  n=$(jq '.dropped | length' <<<"$result")
+  if [ "$n" = 0 ]; then say "nothing to prune"; return 0; fi
+
+  while IFS=$'\t' read -r id rev state path; do
+    if [ $dry = 1 ]; then say "would drop	$id	project	${rev:0:12}	$state	$path"
+    else say "dropped	$id	project	${rev:0:12}	$state	$path"; fi
+  done < <(jq -r '.dropped[] | [.id, .revision, .state, .path] | @tsv' <<<"$result")
+
+  if [ $dry = 1 ]; then
+    say "prune	would drop $n record(s)	$installed"
+    return 0
+  fi
+
+  ts=$(date -u +%Y%m%dT%H%M%SZ)
+  bak=$installed.bak-prune-$ts
+  if [ -e "$bak" ]; then bak=$installed.bak-prune-$ts-$$; fi
+  cp -p "$installed" "$bak" || die "could not write the backup $bak"
+  tmp=$(mktemp "$installed.XXXXXX") || die "could not create a temporary file beside $installed"
+  if ! jq '.doc' <<<"$result" > "$tmp"; then rm -f "$tmp"; die "could not write the pruned file"; fi
+  chmod --reference="$installed" "$tmp" 2> /dev/null || true
+  mv "$tmp" "$installed"
+  say "prune	dropped $n record(s)	backup $bak"
+}
+
 # --- the spoolway update road ------------------------------------------------------------------
 # Reads, probes and drafts: writes only under ./.scratch/ of the checkout it runs in, installs
 # nothing, and never runs a real `sync`.
@@ -1301,6 +1418,7 @@ case "${1:-}" in
   bump-pr) [ $# -eq 2 ] || usage; consumer=$(consumer_dir "$2"); bump_pr "$consumer" ;;
   bump-finish) [ $# -eq 2 ] || usage; consumer=$(consumer_dir "$2"); bump_finish "$consumer" ;;
   memex) [ $# -eq 3 ] && { [ "$2" = plan ] || [ "$2" = apply ]; } || usage; answers=$(cd "$(dirname "$3")" && pwd)/$(basename "$3"); [ -f "$answers" ] || die "no answers file $answers"; [ "$2" = plan ] && dry=1; memex_apply ;;
+  prune) [ $# -le 2 ] || usage; prune "${2:-}" ;;
   spoolway-version) [ $# -le 2 ] || usage; consumer=$(consumer_dir); spoolway_version "${2:-}" ;;
   gap) [ $# -eq 2 ] || usage; consumer=$(consumer_dir); gap "$2" ;;
   probe) [ $# -eq 2 ] || usage; consumer=$(consumer_dir); probe "$2" ;;

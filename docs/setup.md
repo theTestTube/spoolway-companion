@@ -1,7 +1,8 @@
 # The setup skill
 
 `/spoolway-companion:setup` is started by a person in the consumer's checkout. Its mechanical half
-is `claude-plugin/skills/setup/setup.sh` (`detect`, `plan`, `apply`, `labels`, `bump`, `memex`), tested by
+is `claude-plugin/skills/setup/setup.sh` (`detect`, `plan`, `apply`, `labels`, `bump`, `memex`,
+`prune`), tested by
 `tests/spoolway-setup.test.sh`. A consumer can still do the same by hand from
 [extension-points.md](extension-points.md), [multi-repo.md](multi-repo.md) and
 [issue-tracking.md](issue-tracking.md).
@@ -94,12 +95,39 @@ Restart Claude Code, run setup again, and it takes the types at the installed re
 `.spoolway/plugin.lock`. The revision of the companion is every merge to `main`; the lock is the
 only place a consumer records which one it took. The `pin-drift` hook compares it with the install
 at each session start, by the types each holds: a later merge that changes no type the consumer
-takes is no drift, and `setup.sh bump` says "nothing to bump" for it.
+takes is no drift, and `setup.sh bump` says "nothing to bump" for it. When they do differ, the hook
+reads the direction from any checkout that holds both revisions: an install ahead of the lock is
+retaken with `setup.sh bump` as a pull request in the consumer, an install behind is brought
+forward with the user-scope update commands, and an unknown direction shows both.
 
 A plugin that is not installed cannot report itself, so a consumer owns a SessionStart hook that
 does: copy `claude-plugin/templates/claude/hooks/missing-plugin.sh` to
 `.claude/hooks/missing-plugin.sh` and register it as its header shows. It names every plugin the
 project enables that has no install record and prints the commands above for it.
+
+## Stale project records
+
+Claude Code adds a `scope: "project"` record to `$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json`
+the first time a session starts in a directory whose `.claude/settings.json` enables the plugin. It
+never removes that record when the directory goes away, and every spoolway lane is a new worktree,
+so a machine that runs lanes gathers one record per lane per enabled plugin. `claude plugin list`
+then shows the plugin many times, and the pin-drift diagnosis has to pick which copy counts.
+Removing `enabledPlugins` from a consumer would stop it but break enablement on a fresh clone, so
+the records are expected under the catalogue model, not a misconfiguration.
+
+`setup.sh prune` clears them. It keeps one user-scope record per plugin and, for a plugin with no
+user-scope record, keeps a project record only while its `projectPath` still exists. It writes a
+timestamped backup (`installed_plugins.json.bak-prune-<timestamp>`) before any change, writes the
+result through a temporary file and a rename, and refuses, writing nothing, when the result would
+leave a plugin with no record at all. `--dry-run` lists what it would drop and leaves the file
+byte-identical. It never reads or edits a `.claude/settings.json`.
+
+Run it by hand when `claude plugin list` shows more than one copy of a plugin, or after a batch of
+lanes has finished. To run it without thinking about it, name `setup.sh prune` in a closing hook the
+lane runs after its worktree is removed (the dispatcher's closing command) or as an optional step in
+a pipeline's closing command. A Claude Code process can rewrite the file at the same time, which is
+why the backup and the atomic write are the safety of the change: the worst case is a lost pass, not
+a lost registry.
 
 ## A version bump
 
