@@ -53,20 +53,21 @@ synthesizes from a conversation, and you have none.
   gives, with the triage label it names for work ready for an agent. Link it to the map with
   `part of #N`. Leave the map and every child ticket as they are: no comment, no label, no close.
 
-**The spec's body is written only through one gated call.** Read the map byte for byte with
-`--json body | jq -j .body`, never `--jq .body`, which adds a newline per read. `-R <owner/repo>`
-needs no git checkout: it runs from `$SPOOLWAY_SCRATCH`. Build `spec.body.md` fresh from the copy
-you just read and the closed tickets, so a file an earlier attempt left behind never reaches the
-write. Then create with every step chained: a read that fails leaves the write unrun, a map that
-changed under the copy takes no create, and a body that does not read back exactly as written
-fails the call.
+**The spec's body is written only through one gated call.** `scripts/spoolway/issue-body.sh` reads a
+body byte for byte (never with `--jq .body`, which adds a newline per read) and takes the repository,
+so the issue need not be this checkout's. Run it from the worktree. Build `spec.body.md` fresh from
+the copy of the map you just read and the closed tickets, so a file an earlier attempt left behind
+never reaches the write. The spec does not exist yet, so the create is gated by hand, every step
+chained: a read that fails leaves the create unrun, a map that changed under the copy takes no
+create, and a body that does not read back exactly as written fails the call.
 
-    set -o pipefail
-    gh issue view <map> -R <owner/repo> --json body | jq -j .body > "$SPOOLWAY_SCRATCH/map.before.md"
+    scripts/spoolway/issue-body.sh read <map> <owner/repo> "$SPOOLWAY_SCRATCH/map.before.md"
     # build $SPOOLWAY_SCRATCH/spec.body.md from it and the closed tickets
-    gh issue view <map> -R <owner/repo> --json body | jq -j .body | cmp -s - "$SPOOLWAY_SCRATCH/map.before.md" \
+    scripts/spoolway/issue-body.sh read <map> <owner/repo> "$SPOOLWAY_SCRATCH/map.now.md" \
+      && cmp "$SPOOLWAY_SCRATCH/map.now.md" "$SPOOLWAY_SCRATCH/map.before.md" \
       && url=$(gh issue create -R <owner/repo> --title "<the spec's title>" --label "<the tracker doc's label for work ready for an agent>" --body-file "$SPOOLWAY_SCRATCH/spec.body.md") \
-      && gh issue view "$url" -R <owner/repo> --json body | jq -j .body | cmp - "$SPOOLWAY_SCRATCH/spec.body.md"
+      && scripts/spoolway/issue-body.sh read "$url" <owner/repo> "$SPOOLWAY_SCRATCH/spec.back.md" \
+      && cmp "$SPOOLWAY_SCRATCH/spec.back.md" "$SPOOLWAY_SCRATCH/spec.body.md"
 
 - Write to `$SPOOLWAY_SCRATCH/spec.md`: first line, the URL of the spec; then the tickets cited.
 - Leave handoff notes: the spec's URL, the closed tickets it cites, and each seam a ticket decided.
