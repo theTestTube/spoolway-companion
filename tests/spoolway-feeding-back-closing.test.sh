@@ -160,6 +160,51 @@ check "counts: no comment or body writes a closing keyword before an issue" \
 run feeding-back.sh counts
 check "counts: a second call posts and closes nothing" '[ $rc -eq 0 ] && [ "$(closes)" = 0 ] && ! grep -q "issue comment" "$CALLS" && grep -q "already posted" "$work/out"' "rc=$rc $(cat "$work/err")"
 
+# A citation is a bullet of the list right after an `Origin...:` line, and nothing looser.
+make_task counts
+mk_issue 10 OPEN "run-report" "a report with only a bare bullet on it"
+mk_issue 11 OPEN "run-report" "a report whose list a line of text ends"
+mk_issue 12 OPEN "run-report" "a report cited in a comment's list"
+mk_issue 20 CLOSED "" "Seen while working on this:
+- $R/10"
+mk_issue 21 CLOSED "" "Origin:
+some text
+- $R/11"
+mk_issue 22 CLOSED "" "no list here" "$(origin 12)"
+set_reports 10 11 12
+cited_by 10 20
+cited_by 11 21
+cited_by 12 22
+printf 'received: 0\n' > "$scratch/intake.md"
+run feeding-back.sh counts
+check "counts: a bare bullet outside an Origin list does not count, and one in a comment's Origin list does" \
+  '[ $rc -eq 0 ] && ! grep -qE "^gh issue close $R/(10|11) " "$CALLS" && grep -qE "^gh issue close $R/12 --reason completed" "$CALLS"' "rc=$rc $(cat "$work/err") $(cat "$CALLS")"
+
+# A report that is closed but does not read back as closed is a note, not listed as closed.
+make_task counts
+mk_issue 10 OPEN "run-report" "a report"
+mk_issue 20 CLOSED "" "$(origin 10)"
+set_reports 10
+cited_by 10 20
+rm "$(key 10).issue"
+printf 'received: 0\n' > "$scratch/intake.md"
+run feeding-back.sh counts
+check "counts: a report that does not read back as closed is a note, not listed as closed" \
+  '[ $rc -eq 0 ] && grep -qF -- "- Note: $R/10 was not closed: it did not read back as closed" "$(last_body)" && ! grep -qF -- "done: $R/10" "$(last_body)"' "rc=$rc $(cat "$work/err") $(cat "$(last_body)")"
+
+# A citing issue that cannot be read never lets a report close.
+make_task counts
+mk_issue 10 OPEN "run-report" "a report with a closed target and an unreadable one"
+mk_issue 20 CLOSED "" "$(origin 10)"
+mk_issue 21 CLOSED "" "$(origin 10)"
+set_reports 10
+cited_by 10 20 21
+: > "$(key 21).unreadable"
+printf 'received: 0\n' > "$scratch/intake.md"
+run feeding-back.sh counts
+check "counts: a citing issue that cannot be read closes nothing and is noted" \
+  '[ $rc -eq 0 ] && [ "$(closes)" = 0 ] && grep -qF -- "- Note: $R/10 was not checked" "$(last_body)"' "rc=$rc $(cat "$work/err")"
+
 # A URL that is the prefix of another closed one is still its own report.
 make_task counts
 mk_issue 12 OPEN "run-report" "a report"

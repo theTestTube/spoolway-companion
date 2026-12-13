@@ -40,3 +40,90 @@ tracker_pr_state() {
   tracker_merged_at=$(printf '%s' "$out" | jq -r '.mergedAt // empty' 2> /dev/null || true)
   tracker_merge_commit=$(printf '%s' "$out" | jq -r '.mergeCommit.oid // empty' 2> /dev/null || true)
 }
+
+# The queue-state labels an issue loses when the scripts close it. `run-report` stays. Keep this
+# list equal to the closing workflow's (claude-plugin/templates/github/workflows/spoolway-issues.yml);
+# tests/spoolway-merge.test.sh fails when the two differ.
+TRACKER_QUEUE_LABELS=(spoolway:in-progress spoolway:review needs-triage needs-info ready-for-agent ready-for-human)
+
+# tracker_close_issue <url> <completed | "not planned"> <comment> <labels, one per line>: comments on
+# the issue and closes it, removes the queue-state labels among the ones it carries, and reads its
+# state back. Returns 0 when all of it held; 1 when the close was refused, with nothing after it
+# tried; 2 when the close was taken but a label stayed or the issue does not read back `CLOSED`.
+# Sets `tracker_close_error` (what `gh` said of a refused close), `tracker_kept_labels` and
+# `tracker_kept_errors` (the labels that stayed and what `gh` said of each) and `tracker_state_after`
+# (the state read back, empty when it could not be read).
+tracker_close_issue() {
+  local url=$1 reason=$2 comment=$3 has=$4 label err
+  tracker_close_error= tracker_state_after=
+  tracker_kept_labels=() tracker_kept_errors=()
+  err=$(mktemp)
+  if ! gh issue close "$url" --reason "$reason" --comment "$comment" < /dev/null > /dev/null 2> "$err"; then
+    tracker_close_error=$(cat "$err")
+    rm -f "$err"
+    return 1
+  fi
+  for label in "${TRACKER_QUEUE_LABELS[@]}"; do
+    grep -qxF -- "$label" <<< "$has" || continue
+    if ! gh issue edit "$url" --remove-label "$label" < /dev/null > /dev/null 2> "$err"; then
+      tracker_kept_labels+=("$label")
+      tracker_kept_errors+=("$(cat "$err")")
+    fi
+  done
+  rm -f "$err"
+  tracker_state_after=$(gh issue view "$url" --json state --jq '.state // empty' < /dev/null 2> /dev/null || true)
+  [ "${#tracker_kept_labels[@]}" -eq 0 ] && [ "$tracker_state_after" = CLOSED ] || return 2
+}
+
+# tracker_origin_urls [<jq condition> <association>]: reads `gh issue view --json body,comments`
+# documents on stdin and prints every issue URL an `Origin` list cites, one per line. An `Origin`
+# list is the bullet lines right after a line that starts with `Origin` and ends in a colon, in the
+# body or in a comment; it ends at the first line that is not a bullet. Only a bullet holding one
+# bare issue URL counts, so a `#issuecomment-` URL (a digest finding) is ignored. With a condition,
+# only the text whose author association meets it is read: `<association>` is the issue author's.
+tracker_origin_urls() {
+  jq -r --arg a "${2:-}" "
+    (select(\$a | ${1:-true}) | .body // \"\"), \"\",
+    (.comments[]? | select(.authorAssociation | ${1:-true}) | .body // \"\", \"\")" | tr -d '\r' | awk '
+    /^Origin.*:[ \t]*$/ { on = 1; next }
+    on && /^- https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/[0-9]+[ \t]*$/ { sub(/[ \t]+$/, ""); print substr($0, 3); next }
+    on && /^- / { next }
+    { on = 0 }'
+}
+
+# tracker_citers <url> [<owner> <jq condition>]: the issues that cite the URL in an `Origin` list,
+# one line each: state, URL, state reason and labels, tab separated. The sources of the URL's
+# `cross-referenced` timeline events, pull requests left out, are only candidates: each is read,
+# in whatever repository it lives, and its lists checked. With an owner, a candidate must also be in
+# a repository of that owner other than the cited one, and only the text whose author association
+# meets the condition is read. A candidate that cannot be read has a line of its own, its state
+# `UNREADABLE`, since nothing says it does not cite. Returns 0 when every candidate was read; 1 when
+# one was not; 2, printing nothing, when the timeline was not. What `gh` said goes to stderr.
+tracker_citers() {
+  local url=$1 owner=${2:-} team=${3:-} cited cands c doc assoc found=0
+  cited=${url#https://github.com/}
+  cited=${cited%/issues/*}
+  cands=$(gh api "repos/${url#https://github.com/}/timeline" --paginate \
+    --jq '.[] | select(.event == "cross-referenced") | .source.issue | select(. != null and .pull_request == null) | .html_url // empty' < /dev/null) || return 2
+  while IFS= read -r c; do
+    [ "$c" != "$url" ] || continue
+    [[ $c =~ ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[0-9]+$ ]] || continue
+    if [ -n "$owner" ]; then
+      case "${c#https://github.com/}" in
+        "$cited"/issues/*) continue ;;
+        "$owner"/*) ;;
+        *) continue ;;
+      esac
+    fi
+    assoc=
+    if { [ -n "$owner" ] && ! assoc=$(gh api "repos/${c#https://github.com/}" --jq .author_association < /dev/null); } \
+      || ! doc=$(gh issue view "$c" --json state,stateReason,labels,body,comments < /dev/null); then
+      printf 'UNREADABLE\t%s\t\t\n' "$c"
+      found=1
+      continue
+    fi
+    printf '%s' "$doc" | tracker_origin_urls "$team" "$assoc" | grep -xF -- "$url" > /dev/null || continue
+    printf '%s' "$doc" | jq -r --arg u "$c" '[.state // "", $u, .stateReason // "", ([.labels[]?.name] | join(", "))] | join("\t")'
+  done < <(printf '%s\n' "$cands" | sort -u)
+  return "$found"
+}

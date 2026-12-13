@@ -194,6 +194,7 @@ case "${pos[0]:-} ${pos[1]:-}" in
       jq --arg r "$(printf '%s' "${reason:-completed}" | tr 'a-z ' 'A-Z_')" '.state = "CLOSED" | .stateReason = $r' \
         "$k.issue" > "$k.issue.tmp" && mv "$k.issue.tmp" "$k.issue"
     fi
+    [ -z "$comment" ] || printf '%s\n' "$comment" >> "$k.comments"
     replay issue-close ;;
   "issue edit")
     route="issue edit"
