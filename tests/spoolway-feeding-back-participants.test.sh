@@ -30,7 +30,7 @@ check "intake leaves out run-report issues and asks gh issue list for no authorA
   'grep -qF "select(any(.labels[]; .name == \"run-report\") | not)" "$intake" && ! grep -qF authorAssociation "$intake"'
 check "route writes the public URL in the mirror's Origin list, through the command" \
   'grep -qF "origins.md" "$route" && grep -qF "writes that URL in an \`Origin\` list on the mirror" "$route"'
-check "the pipeline version is past 1.6" 'grep -qxF "version: \"1.7\"" "$types/pipelines/feeding-back.yml"'
+check "the pipeline version is past 1.6" 'grep -qxF "version: \"1.8\"" "$types/pipelines/feeding-back.yml"'
 
 # --- A stateful stub `gh` ---------------------------------------------------------------------
 
