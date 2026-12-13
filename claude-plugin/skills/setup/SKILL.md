@@ -1,6 +1,6 @@
 ---
 name: setup
-argument-hint: "[<companion-sha> | spoolway [<version>]]"
+argument-hint: "[<companion-sha> | spoolway [<version>] | prune]"
 disable-model-invocation: true
 ---
 
@@ -10,6 +10,7 @@ A person starts this in a consuming repo's checkout to set it up for the compani
 
 - a full commit sha: **A bump**
 - `spoolway`, or a release number (`<version>`, with or without the `v`): **A spoolway update**, to that release, or to the latest when none is named
+- `prune`: **A prune** of the stale project-scope install records
 - nothing: **A first install**
 
 It asks, `setup.sh` beside this file finds and writes. On a first install and on a spoolway update, every file lands uncommitted on a branch; the person reviews it, commits and opens the pull request. Never commit, push or open a pull request there. A bump is the exception, and only it: it works in a checkout and on a branch of its own, and commits, pushes and opens its pull request itself (see A bump).
@@ -25,6 +26,19 @@ When the person asks for the companion's newest revision, run `bash <this skill'
 1. For each stale page, read its diff against the page. When the page still says what the code does, collect its slug; run `setup.sh pin-pages <checkout> <slug>...` once for those. A page that cites a deleted file, or no longer holds, is recompiled through the consumer's own write path (`PAGES_LOG`, `PAGES_COMPILE_PATTERN`, `PAGES_COMMIT_PREFIX` in `.spoolway/companion.env`; never name a compile skill of your own) and committed in the checkout, never pinned as it stands. Never edit `source_commit`. Run `setup.sh pages <checkout>` until it says `green`.
 2. `setup.sh bump-pr <checkout>` pushes the branch and opens the pull request; it refuses while a page is red or the tree is dirty. Do not merge it.
 3. Wait for the person to merge or close the pull request: run `setup.sh bump-finish <checkout>` now and then; it exits 75 and deletes nothing while the pull request is open. When it succeeds the remote branch, the local branch and the checkout are gone. Only then name what to restart, and stop.
+
+## A prune
+
+Claude Code adds a `scope: "project"` record to `$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json`
+the first time a session starts in a directory whose `.claude/settings.json` enables the plugin, and
+it keeps the record after that directory is gone. A spoolway lane is a new worktree each time, so a
+machine that runs lanes gathers one record per lane per enabled plugin. Run `bash <base>/setup.sh
+prune --dry-run`, show the person what it would drop, then run `bash <base>/setup.sh prune` and show
+what it dropped and where it put the backup. It keeps the user-scope record of every plugin that has
+one and the project records of a plugin that has none while their directory still exists, backs the
+file up to a timestamped `.bak-prune-<ts>` before writing, and writes through a temporary file and a
+rename. It refuses, writing nothing, when the result would leave a plugin with no record at all: a
+`refuse` line is the person's to resolve. It never reads or edits a `.claude/settings.json`.
 
 ## A first install
 

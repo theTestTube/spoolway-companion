@@ -27,6 +27,10 @@ pass() { printf 'ok   %s\n' "$1"; }
 fail() { printf 'FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '     %s\n' "$2"; failures=$((failures + 1)); }
 check() { if eval "$2"; then pass "$1"; else fail "$1" "${3:-}"; fi; }
 
+# The owner's real registry must never be touched: hash it before HOME moves, check it at the end.
+real_installed="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json"
+real_before=$(if [ -f "$real_installed" ]; then sha256sum "$real_installed"; else echo absent; fi)
+
 export HOME="$work/home"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 export GH_PR_LOG="$work/gh-pr.log" GH_PR_STATE="$work/gh-pr.state"
@@ -436,6 +440,84 @@ c2=$(consumer nolockbump)
 out=$(bash "$setup" bump "$c2" 2>&1); status=$?
 check "bump on a consumer with no lock says to run setup first" '[ $status -ne 0 ] && grep -q "run setup first" <<<"$out"' "$out"
 
+# --- 6. prune: stale project-scope install records ------------------------------------------
+# The registry is a fixture under the throwaway CLAUDE_CONFIG_DIR; the owner's real file is checked
+# byte-for-byte at the end. prune is machine-scoped: it reads no consumer.
+
+reg=$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json
+mkdir -p "$work/live-project"
+prune_fixture() { cat > "$reg"; }
+prune_run() { out=$(bash "$setup" prune "$@" 2>&1); status=$?; }
+backups() { find "$CLAUDE_CONFIG_DIR/plugins" -maxdepth 1 -name 'installed_plugins.json.bak-prune-*' | wc -l; }
+
+prune_fixture <<EOF
+{
+  "version": 2,
+  "plugins": {
+    "user-live@p": [
+      {"scope": "user", "installPath": "/cache/u", "gitCommitSha": "aaaa11112222333344445555"},
+      {"scope": "project", "projectPath": "$work/live-project", "gitCommitSha": "bbbb11112222333344445555"}
+    ],
+    "user-missing@p": [
+      {"scope": "user", "installPath": "/cache/u2", "gitCommitSha": "cccc11112222333344445555"},
+      {"scope": "project", "projectPath": "$work/gone-project", "gitCommitSha": "dddd11112222333344445555"}
+    ],
+    "only-live@p": [
+      {"scope": "project", "projectPath": "$work/live-project", "version": "0.1.0"}
+    ],
+    "only-user@p": [
+      {"scope": "user", "installPath": "/cache/u3", "gitCommitSha": "eeee11112222333344445555"}
+    ]
+  }
+}
+EOF
+cp "$reg" "$work/reg.before"
+
+prune_run --dry-run
+check "prune --dry-run lists each record it would drop, grouped by plugin, revision and live/missing" \
+  '[ $status -eq 0 ] && grep -q "^would drop.user-live@p.project.bbbb11112222.live.$work/live-project" <<<"$out" && grep -q "^would drop.user-missing@p.project.dddd11112222.missing.$work/gone-project" <<<"$out" && ! grep -q "only-live@p" <<<"$out" && ! grep -q "only-user@p" <<<"$out" && grep -q "^prune.would drop 2 record(s)" <<<"$out"' "$out"
+check "prune --dry-run leaves the file byte-identical and writes no backup" \
+  'cmp -s "$work/reg.before" "$reg" && [ "$(backups)" = 0 ]' "$out"
+
+prune_run
+check "prune drops the project records of a plugin that has a user record, live or missing, and keeps one user-scope record" \
+  '[ $status -eq 0 ] && [ "$(jq -r "(.plugins[\"user-live@p\"]|length)" "$reg")" = 1 ] && [ "$(jq -r ".plugins[\"user-live@p\"][0].scope" "$reg")" = user ] && [ "$(jq -r "(.plugins[\"user-missing@p\"]|length)" "$reg")" = 1 ] && [ "$(jq -r ".plugins[\"user-missing@p\"][0].scope" "$reg")" = user ]' "$out"
+check "prune keeps a live project record of a plugin that has no user record, and its lone user record" \
+  '[ "$(jq -r "(.plugins[\"only-live@p\"]|length)" "$reg")" = 1 ] && [ "$(jq -r ".plugins[\"only-live@p\"][0].scope" "$reg")" = project ] && [ "$(jq -r "(.plugins[\"only-user@p\"]|length)" "$reg")" = 1 ]' "$out"
+check "prune writes a timestamped backup first, equal to the file before the change" \
+  '[ "$(backups)" = 1 ] && cmp -s "$work/reg.before" "$(find "$CLAUDE_CONFIG_DIR/plugins" -maxdepth 1 -name "installed_plugins.json.bak-prune-*")"' "$out"
+check "prune reports what it dropped and where the backup is, and leaves valid JSON" \
+  'grep -q "^dropped.user-live@p.project.bbbb11112222.live" <<<"$out" && grep -q "^prune.dropped 2 record(s).backup " <<<"$out" && [ "$(jq -r .version "$reg")" = 2 ]' "$out"
+
+# project-only, path missing: dropping the only record would leave the plugin with none: refused.
+rm -f "$CLAUDE_CONFIG_DIR/plugins/"installed_plugins.json.bak-prune-*
+prune_fixture <<EOF
+{"version": 2, "plugins": {
+  "only-missing@p": [{"scope": "project", "projectPath": "$work/gone-project", "gitCommitSha": "ffff11112222"}]
+}}
+EOF
+cp "$reg" "$work/reg.refuse"
+prune_run
+check "prune refuses, writing nothing and no backup, when the result would leave a plugin with no record" \
+  '[ $status -ne 0 ] && grep -q "^refuse.only-missing@p" <<<"$out" && grep -q "no record" <<<"$out" && cmp -s "$work/reg.refuse" "$reg" && [ "$(backups)" = 0 ]' "$out"
+
+# Nothing to prune: only user records, and live project records of plugins without a user record.
+prune_fixture <<EOF
+{"version": 2, "plugins": {
+  "only-user@p": [{"scope": "user", "installPath": "/cache/u"}],
+  "only-live@p": [{"scope": "project", "projectPath": "$work/live-project"}]
+}}
+EOF
+cp "$reg" "$work/reg.nothing"
+prune_run
+check "nothing to prune: the command passes, changes nothing and writes no backup" \
+  '[ $status -eq 0 ] && grep -qx "nothing to prune" <<<"$out" && cmp -s "$work/reg.nothing" "$reg" && [ "$(backups)" = 0 ]' "$out"
+
+rm -f "$reg"
+prune_run
+check "no installed_plugins.json: prune is a no-op that writes nothing" \
+  '[ $status -eq 0 ] && grep -qx "nothing to prune" <<<"$out" && [ ! -e "$reg" ]' "$out"
+
 # --- 7. memex: the machine's config and index timer -----------------------------------------
 # `memex` and `systemctl` are stubs and HOME is a throwaway one: nothing here touches the real
 # index, the real config or the real user manager.
@@ -547,6 +629,8 @@ check "the consumer apply ignores the memex keys: none reaches companion.env, no
 
 check "no project-specific name in the skill, its templates or this suite" \
   '! grep -rniE "$(printf "\x69[- ]?\x63\x68\x69\x6e\x67")" "$repo/claude-plugin/skills/setup" "$templates" "$repo/tests/spoolway-setup.test.sh"'
+check "the owner's real installed_plugins.json is byte-identical (the tests ran on a temporary HOME)" \
+  '[ "$real_before" = "$(if [ -f "$real_installed" ]; then sha256sum "$real_installed"; else echo absent; fi)" ]'
 
 echo
 [ $failures -eq 0 ] && echo "all passed" || echo "$failures failed"

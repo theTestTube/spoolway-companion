@@ -82,7 +82,7 @@ installed "\"$OTHER_SHA\""
 run session-start
 expect_jq "drift: systemMessage carries the user-scope update commands and the restart" \
   '.systemMessage | contains("claude plugin marketplace update spoolway-companion") and contains("claude plugin update spoolway-companion@spoolway-companion --scope user") and contains("restart Claude Code")'
-expect_jq "drift: systemMessage names the installed and the locked revision, and the bump for an install that is ahead" \
+expect_jq "drift: systemMessage names the installed and the locked revision, with both remedies when the direction is unknown" \
   '.systemMessage | contains("installed 111111111111") and contains("plugin.lock holds 6d82bbc6b8dc") and contains("setup bump")'
 expect_jq "drift: it never proposes the project scope" '.systemMessage | contains("--scope project") | not'
 expect_jq "drift: additionalContext tells the agent to keep out of .wiki/" \
@@ -97,6 +97,52 @@ run pre-tool-use "$(write_input Write "$project/wiki/a.md")"; expect_silent "dri
 installed "\"$LOCK_SHA\""
 run session-start; expect_silent "after update: session start is silent"
 run pre-tool-use "$(write_input Write "$project/.wiki/concepts/a.md")"; expect_silent "after update: Write under .wiki/ passes"
+
+# 3a. Direction of the drift. A checkout that holds both revisions decides it: ahead (the lock is
+# the older side) names setup bump and never the update commands; behind keeps the update commands;
+# with no checkout holding both, both remedies are shown.
+two_commits() { # two_commits <repo>: init it and make two empty commits; sets OLDER then NEWER
+  mkdir -p "$1"
+  git -C "$1" init -q
+  git -C "$1" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
+  OLDER="$(git -C "$1" rev-parse HEAD)"
+  git -C "$1" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two
+  NEWER="$(git -C "$1" rev-parse HEAD)"
+}
+
+setup ahead
+two_commits "$config/plugins/marketplaces/spoolway-companion"
+printf 'plugin spoolway-companion\nrevision %s\n' "$OLDER" >"$project/.spoolway/plugin.lock"
+installed "\"$NEWER\""
+run session-start
+expect_jq "ahead: systemMessage names setup bump first" \
+  '.systemMessage | contains("setup bump") and (index("setup bump") < index("update"))'
+expect_jq "ahead: no update command is offered and no downgrade is proposed" \
+  '.systemMessage | (contains("claude plugin update") | not) and (contains("claude plugin marketplace update") | not)'
+run pre-tool-use "$(write_input Write "$project/.wiki/concepts/a.md")"
+expect_jq "ahead: Write under .wiki/ is denied with setup bump in the reason" \
+  '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("setup bump"))'
+expect_jq "ahead: the deny reason offers no update command" \
+  '.hookSpecificOutput.permissionDecisionReason | (contains("claude plugin update") | not) and (contains("claude plugin marketplace update") | not)'
+
+setup behind
+two_commits "$config/plugins/marketplaces/spoolway-companion"
+printf 'plugin spoolway-companion\nrevision %s\n' "$NEWER" >"$project/.spoolway/plugin.lock"
+installed "\"$OLDER\""
+run session-start
+expect_jq "behind: the update commands and the restart, and no bump" \
+  '.systemMessage | contains("claude plugin marketplace update spoolway-companion") and contains("claude plugin update spoolway-companion@spoolway-companion --scope user") and contains("restart Claude Code") and (contains("setup bump") | not)'
+run pre-tool-use "$(write_input Write "$project/.wiki/concepts/a.md")"
+expect_jq "behind: the deny reason keeps the update command and no bump" \
+  '(.hookSpecificOutput.permissionDecision == "deny") and (.hookSpecificOutput.permissionDecisionReason | contains("claude plugin update spoolway-companion@spoolway-companion --scope user")) and (.hookSpecificOutput.permissionDecisionReason | contains("setup bump") | not)'
+
+setup unknown-direction
+two_commits "$config/plugins/marketplaces/spoolway-companion"
+printf 'plugin spoolway-companion\nrevision %s\n' "$OTHER_SHA" >"$project/.spoolway/plugin.lock"
+installed "\"$LOCK_SHA\""
+run session-start
+expect_jq "unknown direction: both remedies are shown" \
+  '.systemMessage | contains("cannot be decided") and contains("claude plugin marketplace update spoolway-companion") and contains("claude plugin update spoolway-companion@spoolway-companion --scope user") and contains("setup bump")'
 
 # 3b. settings.json is never read: an inline sha that disagrees changes nothing, and no file works too.
 setup inline

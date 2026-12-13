@@ -49,6 +49,11 @@ empty, else the last `PIN_DRIFT_PROTECTED=` line of `.spoolway/companion.env` in
 directory, trailing blanks, a leading `./` and a trailing `/` taken off. It does not follow
 `COMPANION_ENV_FILE` and does not strip quotes, so write that value unquoted.
 
+The hook's escape hatch, `SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK=false`, is read from the
+environment only, never from `companion.env`: set it in the environment Claude Code (or the
+spoolway dispatcher that starts its lanes) starts in, so a lane whose branch carries an older lock
+is not denied writes while the install is ahead. Any other value, or none, denies.
+
 ### Keys the shipped scripts read
 
 | Key | Read by | Meaning | Without it |
