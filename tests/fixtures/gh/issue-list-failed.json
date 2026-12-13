@@ -1,0 +1,16 @@
+{
+  "command": [
+    "gh",
+    "issue",
+    "list",
+    "--repo",
+    "theTestTube/spoolway-companion-gh-fixtures-20261213183726",
+    "--state",
+    "open",
+    "--json",
+    "url"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "GraphQL: Could not resolve to a Repository with the name 'theTestTube/spoolway-companion-gh-fixtures-20261213183726'. (repository)\n"
+}

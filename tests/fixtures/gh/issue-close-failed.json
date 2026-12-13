@@ -1,0 +1,13 @@
+{
+  "command": [
+    "gh",
+    "issue",
+    "close",
+    "https://github.com/theTestTube/spoolway-companion/issues/999999999",
+    "--reason",
+    "completed"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "GraphQL: Could not resolve to an issue or pull request with the number of 999999999. (repository.issue)\n"
+}

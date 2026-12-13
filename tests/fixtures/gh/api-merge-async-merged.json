@@ -1,0 +1,10 @@
+{
+  "command": [
+    "gh",
+    "api",
+    "repos/theTestTube/spoolway-companion/pulls/97/merge-async/a53844c0-1807-4572-9b2c-ef165fe7b1a8"
+  ],
+  "exit": 0,
+  "stdout": "{\"status\":\"merged\",\"details\":{\"message\":\"Pull request was merged.\",\"sha\":\"c4f014dd0d0ea0ef28b370c8c205c83fa2e1849f\"}}",
+  "stderr": ""
+}

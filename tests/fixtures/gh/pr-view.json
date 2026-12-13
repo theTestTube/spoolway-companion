@@ -1,0 +1,13 @@
+{
+  "command": [
+    "gh",
+    "pr",
+    "view",
+    "https://github.com/theTestTube/spoolway-companion/pull/97",
+    "--json",
+    "headRefOid,mergeable,mergeStateStatus,state,isDraft,mergedAt,mergeCommit,closingIssuesReferences"
+  ],
+  "exit": 0,
+  "stdout": "{\"closingIssuesReferences\":[],\"headRefOid\":\"54e12c5d8adf3fcaf13004933a7ac1154c23c03f\",\"isDraft\":false,\"mergeCommit\":{\"oid\":\"c4f014dd0d0ea0ef28b370c8c205c83fa2e1849f\"},\"mergeStateStatus\":\"UNKNOWN\",\"mergeable\":\"UNKNOWN\",\"mergedAt\":\"2026-12-13T18:38:04Z\",\"state\":\"MERGED\"}\n",
+  "stderr": ""
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Offline test for the shipped `merge` step, claude-plugin/spoolway/types/scripts/spoolway/
-# merge.sh, with a fake `gh` that answers from files and a fake `spoolway` that records the block
-# it was handed, in repositories made here. Nothing reaches GitHub or the network.
+# merge.sh, with the shared fake `gh` (tests/fake-gh.sh, which replays captured GitHub answers) and a
+# fake `spoolway` that records the block it was handed, in repositories made here. Nothing reaches GitHub or the network.
 #
 # It also proves the route the design rests on: a command step that calls `spoolway report
 # --block` and exits non-zero while it carries an `on_fail` blocks the task; it does not route on
@@ -42,156 +42,16 @@ esac
 exit 0
 FAKE
 
-cat > "$work/bin/gh" <<'FAKE'
-#!/bin/sh
-# A `gh` that reads and writes files under $STATE. A pull request's URL is its key.
-echo "gh $* (in $PWD)" >> "$CALLS"
-key() { printf '%s' "$1" | tr '/:' '__'; }
-apply() { if [ -n "$jqexpr" ]; then printf '%s' "$1" | jq -r "$jqexpr"; else printf '%s\n' "$1"; fi; }
-
-# `gh api` for the asynchronous merge endpoint: a PUT answers a uuid, the GET poll answers the
-# outcome, `{"status":...,"details":{"message":...}}`. By default the poll merges the pull request
-# and answers `merged`. `<key>.fail` makes it answer `failed` (that shape is not verified against
-# GitHub); `<key>.status` makes it answer that status, `404` as GitHub answers an unknown uuid (the
-# body on stdout, the error on stderr, exit 1), leaving the pull request as it is unless
-# `<key>.lands` says it merged all the same. The sha the PUT carried is recorded in $MERGES, one "<url> <sha>" line per attempt.
-if [ "$1" = api ]; then
-  shift
-  path= sha= jqexpr=
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --method | -X) shift 2 ;;
-      -f) case "$2" in sha=*) sha=${2#sha=} ;; esac; shift 2 ;;
-      --jq) jqexpr=$2; shift 2 ;;
-      -*) shift ;;
-      *) [ -z "$path" ] && path=$1; shift ;;
-    esac
-  done
-  case "$path" in
-    repos/*/pulls/*/merge-async)
-      rest=${path#repos/}; repo=${rest%%/pulls/*}; n=${rest#*/pulls/}; n=${n%%/*}
-      url=https://github.com/$repo/pull/$n
-      printf '%s %s\n' "$url" "$sha" >> "$MERGES"
-      apply "{\"status\":\"pending\",\"details\":{\"uuid\":\"u-$n\"}}" ;;
-    repos/*/pulls/*/merge-async/*)
-      rest=${path#repos/}; repo=${rest%%/pulls/*}; n=${rest#*/pulls/}; n=${n%%/*}
-      url=https://github.com/$repo/pull/$n
-      m=$STATE/$(key "$url")
-      land() { if [ -f "$m.pr" ]; then jq '.state = "MERGED"' "$m.pr" > "$m.tmp" && mv "$m.tmp" "$m.pr"; fi; }
-      if [ -f "$m.fail" ]; then
-        apply "{\"status\":\"failed\",\"details\":{\"message\":\"$(cat "$m.fail")\"}}"
-      elif [ -f "$m.status" ]; then
-        [ -f "$m.lands" ] && land
-        status=$(cat "$m.status")
-        if [ "$status" = 404 ]; then
-          printf '%s' '{"message":"Not Found","documentation_url":"https://docs.github.com/rest/pulls/pulls#get-the-result-of-an-asynchronous-merge","status":"404"}'
-          echo 'gh: Not Found (HTTP 404)' >&2
-          exit 1
-        fi
-        apply "{\"status\":\"$status\",\"details\":{\"uuid\":\"u-$n\"}}"
-      else
-        land
-        apply '{"status":"merged","details":{"message":"Pull request was merged.","sha":"0123456789abcdef0123456789abcdef01234567"}}'
-      fi ;;
-    repos/*/issues/*/timeline)
-      rest=${path#repos/}; repo=${rest%%/issues/*}; n=${rest#*/issues/}; n=${n%%/*}
-      k=$STATE/$(key "https://github.com/$repo/issues/$n").timeline
-      if [ -f "$k" ]; then apply "$(cat "$k")"; else apply '[]'; fi ;;
-    repos/*/issues/*/sub_issues*)
-      rest=${path#repos/}; repo=${rest%%/issues/*}; n=${rest#*/issues/}; n=${n%%/*}
-      k=$STATE/$(key "https://github.com/$repo/issues/$n").subs
-      if [ -f "$STATE/api-fail" ]; then echo "gh: HTTP 502" >&2; exit 1; fi
-      if [ -f "$k" ]; then apply "$(cat "$k")"; else apply '[]'; fi ;;
-    *) apply '{}' ;;
-  esac
-  exit 0
-fi
-
-sub="$1 $2"
-shift 2
-case "$sub" in
-  "pr list")
-    head= want=open
-    while [ $# -gt 0 ]; do
-      case "$1" in
-        --head) head=$2; shift 2 ;;
-        --state) want=$2; shift 2 ;;
-        --json | --jq) shift 2 ;;
-        *) shift ;;
-      esac
-    done
-    dir=$(printf '%s' "$PWD" | tr '/:' '__')
-    branch=$(printf '%s' "$head" | tr '/' '-')
-    [ -f "$STATE/pr-$dir-$want-$branch" ] && cat "$STATE/pr-$dir-$want-$branch"
-    exit 0 ;;
-  "pr view")
-    url=$1; shift
-    fields= jqexpr=
-    while [ $# -gt 0 ]; do
-      case "$1" in
-        --json) fields=$2; shift 2 ;;
-        --jq) jqexpr=$2; shift 2 ;;
-        *) shift ;;
-      esac
-    done
-    k=$STATE/$(key "$url")
-    case "$fields" in
-      *closingIssuesReferences*)
-        if [ -f "$k.closing" ]; then apply "$(cat "$k.closing")"; else apply '{"closingIssuesReferences":[]}'; fi ;;
-      *headRefOid*)
-        if [ -f "$k.pr" ]; then apply "$(cat "$k.pr")"; else apply '{}'; fi ;;
-      *state*)
-        if [ -f "$k.pr" ]; then apply "$(cat "$k.pr")"; fi ;;
-      *) apply '{}' ;;
-    esac
-    exit 0 ;;
-  "pr checks")
-    url=$1; shift
-    while [ $# -gt 0 ]; do case "$1" in --json | --jq) shift 2 ;; *) shift ;; esac; done
-    k=$STATE/$(key "$url")
-    if [ -f "$k.checks" ]; then cat "$k.checks"; else echo '[]'; fi
-    exit 0 ;;
-  "issue view")
-    url=$1; shift
-    fields= jqexpr=
-    while [ $# -gt 0 ]; do
-      case "$1" in
-        --json) fields=$2; shift 2 ;;
-        --jq) jqexpr=$2; shift 2 ;;
-        *) shift ;;
-      esac
-    done
-    k=$STATE/$(key "$url").issue
-    [ -f "$STATE/$(key "$url").unreadable" ] && exit 1
-    if [ -f "$k" ]; then apply "$(cat "$k")"; else apply '{"state":"OPEN","labels":[],"body":""}'; fi
-    exit 0 ;;
-  "issue comment")
-    url=$1; k=$STATE/$(key "$url").comments
-    while [ $# -gt 0 ]; do [ "$1" = --body ] && { printf '%s\n' "$2" >> "$k"; shift; }; shift; done
-    exit 0 ;;
-  "issue close")
-    url=$1; k=$STATE/$(key "$url").issue
-    [ -f "$STATE/$(key "$url").closefail" ] && exit 1
-    if [ -f "$k" ]; then jq '.state = "CLOSED"' "$k" > "$k.tmp" && mv "$k.tmp" "$k"; fi
-    exit 0 ;;
-  "issue edit")
-    exit 0 ;;
-  "repo view")
-    jqexpr=
-    while [ $# -gt 0 ]; do case "$1" in --json) shift 2 ;; --jq) jqexpr=$2; shift 2 ;; *) shift ;; esac; done
-    if [ -f "$PWD/.repo" ]; then apply "$(printf '{"nameWithOwner":"%s"}' "$(cat "$PWD/.repo")")"; else apply '{"nameWithOwner":"o/app"}'; fi
-    exit 0 ;;
-  *)
-    exit 0 ;;
-  esac
-esac
-FAKE
+cp "$exit_repo/tests/fake-gh.sh" "$work/bin/gh"
 chmod +x "$work/bin/spoolway" "$work/bin/gh"
+export FAKE_GH_FIXTURES="$exit_repo/tests/fixtures/gh" FAKE_GH_MISSES="$work/misses"
+: > "$FAKE_GH_MISSES"
 
 # --- Fixtures ---------------------------------------------------------------------------------
 
 STATE="$work/state" CALLS="$work/calls" REPORTS="$work/reports" MERGES="$work/merges"
 export STATE CALLS REPORTS MERGES
+export FAKE_GH_STATE="$STATE"
 
 reset_state() {
   rm -rf "$STATE" "$CALLS" "$REPORTS" "$MERGES"
@@ -215,15 +75,12 @@ pr_checks() { printf '%s\n' "$2" > "$STATE/$(urlkey "$1").checks"; }
 
 # pr_closing <url> <owner/repo#n>...: what GitHub parsed as the body's closing references.
 pr_closing() {
-  local url=$1 ref json='{"closingIssuesReferences":[' first=1 repo n
+  local url=$1 ref
   shift
   for ref in "$@"; do
-    repo=${ref%#*}; n=${ref##*#}
-    [ "$first" = 1 ] || json+=','
-    json+=$(printf '{"number":%s,"repository":{"nameWithOwner":"%s"}}' "$n" "$repo")
-    first=0
-  done
-  printf '%s]}\n' "$json" > "$STATE/$(urlkey "$url").closing"
+    jq -nc --arg r "${ref%#*}" --argjson n "${ref##*#}" \
+      '{number: $n, repository: {name: ($r | split("/")[1]), owner: {login: ($r | split("/")[0])}}}'
+  done | jq -sc . > "$STATE/$(urlkey "$url").closing"
 }
 
 # pr_open <dir> <branch> <url>: the open pull request `gh pr list --head` finds there. The marker
@@ -340,6 +197,31 @@ run_pin() {
 }
 
 app_head() { git -C "$app" rev-parse HEAD; }
+
+# --- 0. The shared fake refuses what was never captured ----------------------------------------
+
+reset_state
+fake() { (cd "$work" && FAKE_GH_MISSES="$work/refused" "$work/bin/gh" "$@") > "$work/out" 2> "$work/err"; rc=$?; }
+: > "$work/refused"
+fake pr merge https://github.com/o/app/pull/1
+check "a route with no fixture fails, naming it" \
+  '[ $rc -ne 0 ] && grep -qF "no fixture for route \`pr merge\`" "$work/err" && grep -q "^pr merge" "$work/refused"' "rc=$rc $(cat "$work/err")"
+fake api repos/o/app/releases
+check "an api path with no fixture fails, naming it" \
+  '[ $rc -ne 0 ] && grep -qF "api GET repos/o/app/releases" "$work/err"' "rc=$rc $(cat "$work/err")"
+printf '{"merged":true}\n' > "$STATE/$(urlkey https://github.com/o/app/pull/1).pr"
+fake pr view https://github.com/o/app/pull/1 --json state
+check "a value of a shape GitHub never answered with is refused, naming the key" \
+  '[ $rc -ne 0 ] && grep -qF ".merged is not in the fixture" "$work/err"' "rc=$rc $(cat "$work/err")"
+printf '{}\n' > "$STATE/$(urlkey https://github.com/o/app/pull/1).pr"
+fake pr view https://github.com/o/app/pull/1 --json title
+check "a --json field with no fixture fails, naming it" \
+  '[ $rc -eq 97 ] && grep -qF "no fixture for route \`pr view\`: --json title" "$work/err"' "rc=$rc $(cat "$work/err")"
+rm "$STATE/$(urlkey https://github.com/o/app/pull/1).pr"
+mkdir -p "$work/no-fixtures"
+FAKE_GH_FIXTURES="$work/no-fixtures" fake repo view --json nameWithOwner
+check "a known route whose fixture is missing fails, naming both" \
+  '[ $rc -ne 0 ] && grep -qF "no fixture for route \`repo view\`: repo-view.json" "$work/err"' "rc=$rc $(cat "$work/err")"
 
 # --- 1. A clean single-repository merge and close ----------------------------------------------
 
@@ -1170,6 +1052,8 @@ SH
     check "the on_fail step never ran" '! grep -q "repin" <<<"$body"' "$body"
   fi
 fi
+
+check "no call reached a route without a fixture" '[ ! -s "$FAKE_GH_MISSES" ]' "$(sort -u "$FAKE_GH_MISSES")"
 
 echo
 if [ "$failures" -eq 0 ]; then

@@ -1,0 +1,16 @@
+{
+  "command": [
+    "gh",
+    "issue",
+    "create",
+    "--repo",
+    "theTestTube/spoolway-companion",
+    "--title",
+    "gh-fixtures-20261213183726: a throwaway issue",
+    "--body",
+    "A throwaway issue for capturing gh answers.\n\n## Acceptance criteria\n\n- [x] Nothing to do."
+  ],
+  "exit": 0,
+  "stdout": "https://github.com/theTestTube/spoolway-companion/issues/95\n",
+  "stderr": ""
+}

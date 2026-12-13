@@ -1,0 +1,13 @@
+{
+  "command": [
+    "gh",
+    "pr",
+    "checks",
+    "https://github.com/theTestTube/spoolway-companion/pull/97",
+    "--json",
+    "name,bucket,link"
+  ],
+  "exit": 0,
+  "stdout": "[{\"bucket\":\"pass\",\"link\":\"https://github.com/theTestTube/spoolway-companion\",\"name\":\"fixture-check\"}]\n",
+  "stderr": ""
+}

@@ -1,0 +1,10 @@
+{
+  "command": [
+    "gh",
+    "api",
+    "repos/theTestTube/spoolway-companion/pulls/97/merge-async/00000000-0000-0000-0000-000000000000"
+  ],
+  "exit": 1,
+  "stdout": "{\"message\":\"Not Found\",\"documentation_url\":\"https://docs.github.com/rest/pulls/pulls#get-the-result-of-an-asynchronous-merge\",\"status\":\"404\"}",
+  "stderr": "gh: Not Found (HTTP 404)\n"
+}

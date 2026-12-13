@@ -1,0 +1,20 @@
+{
+  "command": [
+    "gh",
+    "issue",
+    "list",
+    "--repo",
+    "theTestTube/spoolway-companion",
+    "--state",
+    "open",
+    "--limit",
+    "100",
+    "--search",
+    "gh-fixtures-20261213183726 in:title sort:created-desc",
+    "--json",
+    "url,title,number,labels,createdAt,stateReason"
+  ],
+  "exit": 0,
+  "stdout": "[{\"createdAt\":\"2026-12-13T18:37:29Z\",\"labels\":[],\"number\":96,\"stateReason\":\"\",\"title\":\"gh-fixtures-20261213183726: a throwaway citer\",\"url\":\"https://github.com/theTestTube/spoolway-companion/issues/96\"},{\"createdAt\":\"2026-12-13T18:37:27Z\",\"labels\":[{\"id\":\"LA_kwDOV0txdc8AAAADD7i0mQ\",\"name\":\"enhancement\",\"description\":\"New feature or request\",\"color\":\"a2eeef\"}],\"number\":95,\"stateReason\":\"\",\"title\":\"gh-fixtures-20261213183726: a throwaway issue\",\"url\":\"https://github.com/theTestTube/spoolway-companion/issues/95\"}]\n",
+  "stderr": ""
+}
