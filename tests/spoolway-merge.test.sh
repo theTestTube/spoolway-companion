@@ -50,7 +50,11 @@ key() { printf '%s' "$1" | tr '/:' '__'; }
 apply() { if [ -n "$jqexpr" ]; then printf '%s' "$1" | jq -r "$jqexpr"; else printf '%s\n' "$1"; fi; }
 
 # `gh api` for the asynchronous merge endpoint: a PUT answers a uuid, the GET poll answers the
-# outcome. The sha the PUT carried is recorded in $MERGES, one "<url> <sha>" line per attempt.
+# outcome, `{"status":...,"details":{"message":...}}`. By default the poll merges the pull request
+# and answers `merged`. `<key>.fail` makes it answer `failed` (that shape is not verified against
+# GitHub); `<key>.status` makes it answer that status, `404` as GitHub answers an unknown uuid (the
+# body on stdout, the error on stderr, exit 1), leaving the pull request as it is unless
+# `<key>.lands` says it merged all the same. The sha the PUT carried is recorded in $MERGES, one "<url> <sha>" line per attempt.
 if [ "$1" = api ]; then
   shift
   path= sha= jqexpr=
@@ -72,12 +76,22 @@ if [ "$1" = api ]; then
     repos/*/pulls/*/merge-async/*)
       rest=${path#repos/}; repo=${rest%%/pulls/*}; n=${rest#*/pulls/}; n=${n%%/*}
       url=https://github.com/$repo/pull/$n
-      if [ -f "$STATE/$(key "$url").fail" ]; then
-        apply "{\"failed\":\"$(cat "$STATE/$(key "$url").fail")\"}"
+      m=$STATE/$(key "$url")
+      land() { if [ -f "$m.pr" ]; then jq '.state = "MERGED"' "$m.pr" > "$m.tmp" && mv "$m.tmp" "$m.pr"; fi; }
+      if [ -f "$m.fail" ]; then
+        apply "{\"status\":\"failed\",\"details\":{\"message\":\"$(cat "$m.fail")\"}}"
+      elif [ -f "$m.status" ]; then
+        [ -f "$m.lands" ] && land
+        status=$(cat "$m.status")
+        if [ "$status" = 404 ]; then
+          printf '%s' '{"message":"Not Found","documentation_url":"https://docs.github.com/rest/pulls/pulls#get-the-result-of-an-asynchronous-merge","status":"404"}'
+          echo 'gh: Not Found (HTTP 404)' >&2
+          exit 1
+        fi
+        apply "{\"status\":\"$status\",\"details\":{\"uuid\":\"u-$n\"}}"
       else
-        k=$STATE/$(key "$url").pr
-        if [ -f "$k" ]; then jq '.state = "MERGED"' "$k" > "$k.tmp" && mv "$k.tmp" "$k"; fi
-        apply '{"merged":true}'
+        land
+        apply '{"status":"merged","details":{"message":"Pull request was merged.","sha":"0123456789abcdef0123456789abcdef01234567"}}'
       fi ;;
     repos/*/issues/*/timeline)
       rest=${path#repos/}; repo=${rest%%/issues/*}; n=${rest#*/issues/}; n=${n%%/*}
@@ -221,6 +235,18 @@ pr_open() {
 # pr_fail <url> <reason>: the merge request answers `failed` with that reason.
 pr_fail() { printf '%s' "$2" > "$STATE/$(urlkey "$1").fail"; }
 
+# pr_merged <dir> <branch> <url>: the merged pull request `gh pr list --head` finds there.
+pr_merged() {
+  ( cd "$1" && printf '%s' "$3" > "$STATE/pr-$(printf '%s' "$PWD" | tr '/:' '__')-merged-$(printf '%s' "$2" | tr '/' '-')" )
+}
+
+# pr_status <url> <status> [lands]: the merge request answers that status; with `lands` the pull
+# request reads MERGED all the same.
+pr_status() {
+  printf '%s' "$2" > "$STATE/$(urlkey "$1").status"
+  [ -z "${3:-}" ] || : > "$STATE/$(urlkey "$1").lands"
+}
+
 # issue_json <url> <state> <labels comma> <body> [<comment body>...]
 issue_json() {
   local url=$1 state=$2 labels=$3 body=$4
@@ -267,7 +293,7 @@ setup() {
   app="$root/app" home="$root/home" task="$root/home/queue/t1.md" scratch="$root/home/scratch/t1"
   new_repo "$app"
   mkdir -p "$app/scripts/spoolway" "$home/queue" "$home/archive" "$scratch" "$app/.spoolway"
-  cp "$shipped/merge.sh" "$shipped/lib.sh" "$shipped/pins.sh" "$app/scripts/spoolway/"
+  cp "$shipped/merge.sh" "$shipped/lib.sh" "$shipped/tracker.sh" "$shipped/pins.sh" "$app/scripts/spoolway/"
   printf 'EXTRA_WORKTREE_ROOT=%s/wt\n' "$root" > "$app/.spoolway/companion.env"
   printf 'o/app' > "$app/.repo"
   git -C "$app" add -A
@@ -713,6 +739,67 @@ make_task implement t1 "ticket: https://github.com/o/app/issues/222"
 run_merge
 check "a task that is not on merge is refused and reports nothing" \
   '[ $rc -eq 64 ] && [ ! -s "$REPORTS" ] && ! grep -q "report" "$CALLS"' "rc=$rc reports=$(cat "$REPORTS") calls=$(cat "$CALLS")"
+
+# --- 10g. The pull request state is the truth of a merge ---------------------------------------
+
+for answer in 404 pending enqueued failed-status; do
+  one_pr_task "landed-$answer"
+  pr_status "$prurl" "${answer%-status}" lands
+  run_merge
+  check "a pull request that reads MERGED is merged, whatever the endpoint answers ($answer)" \
+    '[ $rc -eq 0 ] && grep -q "merge: merged $prurl" "$work/out" && [ ! -s "$REPORTS" ]' "rc=$rc $(cat "$work/out" "$work/err")"
+done
+
+for answer in pending enqueued 404; do
+  one_pr_task "open-$answer"
+  pr_status "$prurl" "$answer"
+  run_merge
+  want=$answer
+  [ "$answer" != 404 ] || want="HTTP 404"
+  check "after the timeout with the pull request open, the block names it and the last answer ($answer)" \
+    '[ $rc -ne 0 ] && grep -qF "$prurl reads OPEN" "$REPORTS" && grep -q "last answered.*$want" "$REPORTS"' "rc=$rc reports=$(cat "$REPORTS")"
+done
+
+one_pr_task open-failed
+pr_fail "$prurl" "Head branch was modified."
+run_merge
+check "a failed answer on an open pull request blocks with its message" \
+  '[ $rc -ne 0 ] && grep -qF "answered \`failed\`: Head branch was modified." "$REPORTS"' "rc=$rc reports=$(cat "$REPORTS")"
+
+# A rerun after the merge, the local base already holding it: the task's tree no longer differs
+# from its base, and the merged pull request is still the task's.
+setup rerun
+git -C "$app" checkout -q -b task/t1
+app_commit "feat: the change"
+git -C "$app" checkout -q develop
+git -C "$app" merge -q --no-ff -m "chore: merge task/t1" task/t1
+git -C "$app" checkout -q task/t1
+ticket=https://github.com/o/app/issues/231
+report=https://github.com/o/app/issues/232
+make_task merge t1 "ticket: $ticket"
+issue_json "$ticket" CLOSED "" $'Met.\n\nOrigin:\n- '"$report"
+issue_json "$report" OPEN "run-report" ""
+url=https://github.com/o/app/pull/233
+pr_merged "$app" task/t1 "$url"
+pr_json "$url" "$(app_head)" MERGEABLE MERGED
+run_merge
+check "a rerun finds the task's own merged pull request though the local base holds the merge" \
+  '[ $rc -eq 0 ] && grep -qF "every pull request of the chain is merged ($url)" "$work/out"' "rc=$rc $(cat "$work/out" "$work/err")"
+check "the run report closed in chain names that pull request" \
+  'grep -qF "merged in $url." "$STATE/$(urlkey "$report").comments"' "$(cat "$work/out" "$CALLS")"
+
+setup unchanged
+git -C "$app" checkout -q -b task/t1
+make_task merge t1
+run_merge
+check "a task that changed nothing here passes with no pull request" \
+  '[ $rc -eq 0 ] && grep -q "nothing changed in this repository" "$work/out" && [ ! -s "$MERGES" ]' "rc=$rc $(cat "$work/out" "$work/err")"
+
+one_pr_task no-tracker
+rm "$app/scripts/spoolway/tracker.sh"
+run_merge
+check "without tracker.sh the step blocks, naming it and how to get it" \
+  '[ $rc -ne 0 ] && [ ! -s "$MERGES" ] && grep -q "scripts/spoolway/tracker.sh is missing" "$REPORTS" && grep -q "types.subset" "$REPORTS" && grep -q "spoolway-types" "$REPORTS"' "rc=$rc reports=$(cat "$REPORTS") err=$(cat "$work/err")"
 
 # --- 10e. The whole chain is checked, lower pull requests and extras without worktrees ---------
 

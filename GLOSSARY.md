@@ -19,6 +19,11 @@ A named behaviour a pipeline calls and the consumer provides: a script of fixed 
 `companion.env` key or a catalogue entry.
 _Avoid_: hook, plugin point
 
+**Tracker module**:
+The one place through which the step scripts read and change issues and pull requests; it returns
+what the tracker says and never decides what to do about it.
+_Avoid_: tracker library, GitHub helper
+
 **Pipeline**:
 An ordered set of steps a task runs through: Developing, Materializing, Architecting or
 Feeding-back.
