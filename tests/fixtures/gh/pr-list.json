@@ -1,0 +1,18 @@
+{
+  "command": [
+    "gh",
+    "pr",
+    "list",
+    "--repo",
+    "theTestTube/spoolway-companion",
+    "--head",
+    "gh-fixtures-20261213183726-clean",
+    "--state",
+    "open",
+    "--json",
+    "url"
+  ],
+  "exit": 0,
+  "stdout": "[{\"url\":\"https://github.com/theTestTube/spoolway-companion/pull/97\"}]\n",
+  "stderr": ""
+}

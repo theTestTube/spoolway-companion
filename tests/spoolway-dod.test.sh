@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Offline test for the `dod` step: the shipped pipelines, the developing-dod and
-# developing-unblock prompts, and claude-plugin/spoolway/types/scripts/spoolway/dod.sh driven against a
-# fake `gh` that keeps an issue in files. Nothing reaches GitHub or the network.
+# developing-unblock prompts, and claude-plugin/spoolway/types/scripts/spoolway/dod.sh driven against the
+# shared fake `gh` (tests/fake-gh.sh, which replays captured GitHub answers). Nothing reaches GitHub or the network.
 # Usage: tests/spoolway-dod.test.sh (needs bash, jq and awk)
 
 set -u
@@ -67,23 +67,11 @@ check "the unblock prompt parks a dod block that needs the person and ticks noth
 # --- dod.sh over a fake gh --------------------------------------------------------------------
 
 mkdir -p "$work/bin" "$work/s"
-export ISSUE="$work/s/body" COMMENTS="$work/s/comments" CALLS="$work/s/calls"
-cat > "$work/bin/gh" <<'FAKE'
-#!/bin/sh
-# Answers like the real gh: `--json body` prints {"body": ...}; `--json body --jq .body` prints the
-# body and then a newline (jq -r), which is what the real command adds.
-echo "gh $*" >> "$CALLS"
-case "$1 $2" in
-  "issue view")
-    json=0; jq=0; for a in "$@"; do [ "$a" = --json ] && json=1; [ "$a" = --jq ] && jq=1; done
-    if [ $jq -eq 1 ]; then jq -Rs '{body: .}' "$ISSUE" | jq -r .body
-    elif [ $json -eq 1 ]; then jq -Rs '{body: .}' "$ISSUE"
-    else cat "$ISSUE"; fi ;;
-  "issue edit") while [ $# -gt 0 ]; do [ "$1" = --body-file ] && { cp "$2" "$ISSUE"; [ -n "${TAMPER:-}" ] && echo "tampered" >> "$ISSUE"; }; shift; done ;;
-  "issue comment") while [ $# -gt 0 ]; do [ "$1" = --body-file ] && cat "$2" >> "$COMMENTS" && echo "<<end>>" >> "$COMMENTS"; shift; done ;;
-esac
-exit 0
-FAKE
+# The issue the suite names is `x`: the fake keeps its body and comments under that key.
+export FAKE_GH_STATE="$work/s" FAKE_GH_FIXTURES="$repo/tests/fixtures/gh" FAKE_GH_MISSES="$work/misses"
+export ISSUE="$work/s/x.body" COMMENTS="$work/s/x.comments" CALLS="$work/s/calls"
+: > "$FAKE_GH_MISSES"
+cp "$repo/tests/fake-gh.sh" "$work/bin/gh"
 chmod +x "$work/bin/gh"
 export PATH="$work/bin:$PATH"
 
@@ -166,6 +154,8 @@ check "no trailing newline, nothing to tick: no edit and the body is unchanged" 
 reset
 TAMPER=1 bash "$dod" apply x "$res" t1 r1 > "$work/out" 2> "$work/err"; rc=$?
 check "a body that reads back differently fails the step and posts no comment" '[ $rc -eq 1 ] && grep -q "read back differs" "$work/err" && [ ! -f "$COMMENTS" ]' "rc=$rc $(cat "$work/err")"
+
+check "no call reached a route without a fixture" '[ ! -s "$FAKE_GH_MISSES" ]' "$(sort -u "$FAKE_GH_MISSES")"
 
 [ "$failures" -eq 0 ] && { echo "all dod checks passed"; exit 0; }
 echo "$failures dod check(s) failed"; exit 1

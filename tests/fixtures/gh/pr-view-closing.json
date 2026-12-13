@@ -1,0 +1,15 @@
+{
+  "command": [
+    "gh",
+    "pr",
+    "view",
+    "63",
+    "--repo",
+    "theTestTube/spoolway-companion",
+    "--json",
+    "closingIssuesReferences"
+  ],
+  "exit": 0,
+  "stdout": "{\"closingIssuesReferences\":[{\"id\":\"I_kwDOV0txdc8AAAABmMGyrA\",\"number\":62,\"repository\":{\"id\":\"R_kgDOV0txdQ\",\"name\":\"spoolway-companion\",\"owner\":{\"id\":\"MDQ6VXNlcjExODA3NDk=\",\"login\":\"theTestTube\"}},\"url\":\"https://github.com/theTestTube/spoolway-companion/issues/62\"}]}\n",
+  "stderr": ""
+}

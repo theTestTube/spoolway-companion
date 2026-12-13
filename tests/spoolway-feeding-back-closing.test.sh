@@ -2,7 +2,8 @@
 # Offline test for the run-report lifecycle of the Feeding-back types: the weekly `counts` step's
 # closing safety net, the close of a dropped report by `apply`, the daily `select` of urgent
 # reports and the `notify` comment, and the shape of the `feeding-back-urgent` pipeline. The shipped
-# scripts run against a stateful stub `gh` on PATH: nothing reaches GitHub.
+# scripts run against the shared fake `gh` (tests/fake-gh.sh, which replays captured GitHub answers):
+# nothing reaches GitHub.
 # Usage: tests/spoolway-feeding-back-closing.test.sh (needs bash, jq, awk and sed)
 
 set -u
@@ -56,49 +57,14 @@ for f in pipelines/feeding-back-urgent.yml prompts/feeding-back-urgent-intake/PR
 done
 check "types.manifest is the manifest of types/" 'diff <(bash "$real/types.sh" manifest) "$real/types.manifest" > /dev/null'
 
-# --- A stateful stub `gh` ---------------------------------------------------------------------
+# --- The shared fake `gh` ---------------------------------------------------------------------
 
-mkdir -p "$work/bin" "$work/home/queue" "$work/app/scripts/spoolway" "$work/g/issues" "$work/g/search" "$work/bodies"
+mkdir -p "$work/bin" "$work/home/queue" "$work/app/scripts/spoolway" "$work/g" "$work/bodies"
 cp "$real"/types/scripts/spoolway/*.sh "$work/app/scripts/spoolway/"
 export CALLS="$work/calls" G="$work/g" BODY_DIR="$work/bodies"
-cat > "$work/bin/gh" <<'FAKE'
-#!/usr/bin/env bash
-echo "gh $*" >> "$CALLS"
-filter=
-args=("$@")
-for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[i]}" = --jq ] && filter=${args[i + 1]}; done
-n_of() { printf '%s\n' "$1" | grep -Eo '/issues/[0-9]+' | head -1 | cut -d/ -f3; }
-case "$1 $2" in
-  "issue list")
-    case "$*" in
-      *"--label run-report"*) src=$G/reports.json ;;
-      *"weekly digest"*) src=$G/digests.json ;;
-      *) exit 0 ;;
-    esac
-    [ -f "$G/list.fail" ] && { echo "list refused" >&2; exit 1; }
-    jq -r "$filter" "$src" ;;
-  "api repos/"*"/timeline")
-    n=$(n_of "$2")
-    [ -f "$G/search.fail.$n" ] && { echo "timeline refused" >&2; exit 1; }
-    [ -f "$G/search/$n" ] && jq -r "$filter" "$G/search/$n" ;;
-  "issue view")
-    f=$G/issues/$(n_of "$3").json
-    [ -f "$f" ] || { echo "no such issue" >&2; exit 1; }
-    if [ -n "$filter" ]; then jq -r "$filter" "$f"; else jq -c . "$f"; fi ;;
-  "issue close")
-    n=$(n_of "$3")
-    [ -n "${FAIL_CLOSE:-}" ] && [ "$FAIL_CLOSE" = "$n" ] && { echo "close refused" >&2; exit 1; }
-    while [ $# -gt 0 ]; do [ "$1" = --comment ] && printf '%s' "$2" > "$BODY_DIR/close-$n.txt"; shift; done
-    tmp=$G/issues/$n.json.tmp; jq '.state = "CLOSED"' "$G/issues/$n.json" > "$tmp" && mv "$tmp" "$G/issues/$n.json" ;;
-  "issue edit") ;;
-  "issue create"|"issue comment")
-    n=$(ls "$BODY_DIR" | wc -l)
-    while [ $# -gt 0 ]; do [ "$1" = --body-file ] && cp "$2" "$BODY_DIR/$n.md"; shift; done
-    echo "https://github.com/example/project/issues/$((900 + n))" ;;
-  "api repos/"*) [ -n "${COMMENTS_JSON:-}" ] && printf '%s\n' "$COMMENTS_JSON" | jq -r "$filter" ;;
-esac
-exit 0
-FAKE
+export FAKE_GH_STATE="$G" FAKE_GH_BODIES="$BODY_DIR" FAKE_GH_FIXTURES="$repo/tests/fixtures/gh" FAKE_GH_MISSES="$work/misses"
+: > "$FAKE_GH_MISSES"
+cp "$repo/tests/fake-gh.sh" "$work/bin/gh"
 chmod +x "$work/bin/gh"
 
 R=https://github.com/example/project/issues
@@ -107,32 +73,33 @@ open_digest=$R/51
 task=$work/home/queue/t1.md
 scratch=$work/home/scratch/t1
 
+# key <n>: the fake's name for the issue.
+key() { printf '%s' "$G/$(printf '%s' "$R/$1" | tr '/:' '__')"; }
 # mk_issue <n> <state> <labels, comma separated> <body> [<comment body>...]
 mk_issue() {
   local n=$1 state=$2 labels=$3 body=$4; shift 4
   local comments
   comments=$(printf '%s\0' "$@" | jq -Rs 'split("\u0000")[:-1] | map({body: .})')
   jq -n --arg s "$state" --arg l "$labels" --arg b "$body" --argjson c "$comments" \
-    '{state: $s, body: $b, comments: $c, labels: ($l | split(",") | map(select(. != "") | {name: .}))}' > "$G/issues/$n.json"
+    '{state: $s, body: $b, comments: $c, labels: ($l | split(",") | map(select(. != "") | {name: .}))}' > "$(key "$n").issue"
 }
-# set_reports <n>...: the open run-report issues, each as its fixture says
+# set_reports <n>...: the open run-report issues, each as its issue says
 set_reports() {
   local n out='[]'
   for n in "$@"; do
-    out=$(jq --arg u "$R/$n" --slurpfile i "$G/issues/$n.json" '. + [{url: $u, labels: $i[0].labels}]' <<< "$out")
+    out=$(jq --arg u "$R/$n" --slurpfile i "$(key "$n").issue" '. + [{url: $u, labels: $i[0].labels}]' <<< "$out")
   done
-  printf '%s\n' "$out" > "$G/reports.json"
+  printf '%s\n' "$out" > "$G/issue-list.run-report"
 }
 # cited_by <report n> <citer n>...: the cross-referenced events on a report's timeline
-cited_by() { local n=$1; shift; printf '%s\n' "$@" | jq -R --arg r "$R" '{event: "cross-referenced", source: {issue: {html_url: ($r + "/" + .)}}}' | jq -s . > "$G/search/$n"; }
+cited_by() { local n=$1; shift; printf '%s\n' "$@" | jq -R --arg r "$R" 'select(. != "") | {event: "cross-referenced", source: {issue: {html_url: ($r + "/" + .)}}}' | jq -s . > "$(key "$n").timeline"; }
 origin() { printf 'Origin, from the weekly digest %s:\n- %s/%s\n' "$digest" "$R" "$1"; }
 
 make_task() { # <stage> <pipeline>
   printf -- '---\nid: t1\nstage: %s\npipeline: %s\nrun: r1\nticket: %s\nbranch: task/t1\n---\n\n## Status Log\n- a line\n' "$1" "${2:-feeding-back}" "$digest" > "$task"
-  rm -rf "$scratch" "$BODY_DIR" "$G/issues" "$G/search" "$G"/*.fail* "$G"/*.json
-  mkdir -p "$scratch" "$BODY_DIR" "$G/issues" "$G/search"; : > "$CALLS"
-  unset COMMENTS_JSON FAIL_CLOSE
-  printf '[{"url":"%s","title":"Weekly digest 2026-W49"},{"url":"%s","title":"Weekly digest 2026-W48"}]\n' "$open_digest" "$R/49" > "$G/digests.json"
+  rm -rf "$scratch" "$BODY_DIR" "$G"
+  mkdir -p "$scratch" "$BODY_DIR" "$G"; : > "$CALLS"
+  printf '[{"url":"%s","title":"Weekly digest 2026-W49"},{"url":"%s","title":"Weekly digest 2026-W48"}]\n' "$open_digest" "$R/49" > "$G/issue-list.digests"
 }
 run() {
   local script=$1; shift
@@ -171,7 +138,8 @@ cited_by 13
 cited_by 15 24
 cited_by 16 25
 printf 'received: 0\n' > "$scratch/intake.md"
-FAIL_CLOSE=15 run feeding-back.sh counts
+: > "$(key 15).closefail"
+run feeding-back.sh counts
 check "counts: a report whose every target is closed is closed as completed with a comment naming the target and the digest" \
   '[ $rc -eq 0 ] && grep -qE "^gh issue close $R/10 --reason completed --comment " "$CALLS" && grep -qF "$R/20" "$BODY_DIR/close-10.txt" && grep -qF "$digest" "$BODY_DIR/close-10.txt" && grep -qF "r1" "$BODY_DIR/close-10.txt"' "rc=$rc $(cat "$work/err") $(cat "$CALLS")"
 check "counts: the queue-state labels the report carries are removed, run-report and the others stay" \
@@ -185,7 +153,7 @@ check "counts: a refused close is a note and the batch goes on to close the next
   '[ $rc -eq 0 ] && grep -qE "^gh issue close $R/15 " "$CALLS" && grep -qE "^gh issue close $R/16 --reason completed" "$CALLS" && grep -qE "^gh issue comment $digest " "$CALLS"' "rc=$rc $(cat "$work/err")"
 b=$(last_body)
 check "counts: the digest's comment lists the reports closed and the one it could not close" \
-  'grep -qF -- "- Closed as completed, all its targets done: $R/10" "$b" && grep -qF -- "- Closed as completed, all its targets done: $R/16" "$b" && ! grep -qF -- "done: $R/15" "$b" && grep -qF -- "- Note: $R/15 was not closed: close refused" "$b"' "$(cat "$b")"
+  'grep -qF -- "- Closed as completed, all its targets done: $R/10" "$b" && grep -qF -- "- Closed as completed, all its targets done: $R/16" "$b" && ! grep -qF -- "done: $R/15" "$b" && grep -qF -- "- Note: $R/15 was not closed: GraphQL: Could not resolve" "$b"' "$(cat "$b")"
 check "counts: no comment or body writes a closing keyword before an issue" \
   '! grep -rEiq "\b(close[sd]?|fix(e[sd])?|resolve[sd]?)[: ]+(https://github\.com/[^ ]+/issues/[0-9]+|#[0-9]+)" "$BODY_DIR"'
 : > "$CALLS"
@@ -211,13 +179,13 @@ mk_issue 10 OPEN "run-report" "a report"
 mk_issue 20 CLOSED "" "$(origin 10)"
 set_reports 10
 cited_by 10 20
-: > "$G/search.fail.10"
+: > "$(key 10).timeline.fail"
 printf 'received: 0\n' > "$scratch/intake.md"
 run feeding-back.sh counts
 check "counts: a search that fails closes nothing, is noted on the comment, and does not stop the batch" \
   '[ $rc -eq 0 ] && [ "$(closes)" = 0 ] && grep -qF -- "- Note: $R/10 was not checked" "$(last_body)"' "rc=$rc $(cat "$work/err")"
 make_task counts
-: > "$G/list.fail"
+: > "$G/issue-list.fail"
 printf 'received: 0\n' > "$scratch/intake.md"
 run feeding-back.sh counts
 check "counts: a run-report list the tracker refuses is a note, and the counts are still posted" \
@@ -245,7 +213,8 @@ cat > "$scratch/route.md" <<LEDGER
 - summary: Overtaken.
 - reason: overtaken by a later change
 LEDGER
-FAIL_CLOSE=33 run feeding-back.sh apply
+: > "$(key 33).closefail"
+run feeding-back.sh apply
 check "apply: a dropped run report is closed as not planned with its reason, the digest and its labels removed" \
   '[ $rc -eq 0 ] && grep -qE "^gh issue close $R/30 --reason not planned --comment " "$CALLS" && grep -qF "already counted in example/app#346" "$BODY_DIR/close-30.txt" && grep -qF "$digest" "$BODY_DIR/close-30.txt" && grep -qE "^gh issue edit $R/30 --remove-label needs-info" "$CALLS"' "rc=$rc $(cat "$work/err") $(cat "$CALLS")"
 check "apply: a dropped source without run-report, one already closed and a digest comment are left alone" \
@@ -256,7 +225,7 @@ check "apply: the applied line carries the block's sources" \
   'cut -f5 "$scratch/route.applied.tsv" | head -1 | grep -qF "$R/30,$R/31,$R/32,$digest#issuecomment-4"'
 printf 'received: 5\n' > "$scratch/intake.md"
 sed -i 's/^stage: route$/stage: counts/' "$task"
-printf '[]\n' > "$G/reports.json"
+printf '[]\n' > "$G/issue-list.run-report"
 run feeding-back.sh counts
 check "counts: the reports apply closed as dropped are listed on the comment, with the note for the one it could not" \
   '[ $rc -eq 0 ] && b=$(last_body) && grep -qF -- "- Closed as not planned, dropped by the batch: $R/30" "$b" && grep -qF -- "- Note: $R/33 was not closed as dropped" "$b"' "rc=$rc $(cat "$work/err") $(cat "$(last_body)")"
@@ -283,7 +252,7 @@ cited_by 41 53
 cited_by 42 52
 cited_by 43
 cited_by 44 53
-: > "$G/search/41"; echo '[]' > "$G/search/41"
+cited_by 41
 run feeding-back.sh select
 check "select: a P1-high and a bug report with no Origin citation are selected" \
   '[ $rc -eq 0 ] && grep -qxF "$R/40" "$scratch/urgent.reports" && grep -qxF "$R/41" "$scratch/urgent.reports"' "rc=$rc $(cat "$work/err") $(cat "$work/out")"
@@ -305,7 +274,7 @@ check "select: with nothing urgent and uncited it exits 1, writes no selection a
 make_task select feeding-back-urgent
 mk_issue 40 OPEN "run-report,P1-high" "urgent"
 set_reports 40
-: > "$G/search.fail.40"
+: > "$(key 40).timeline.fail"
 run feeding-back.sh select
 check "select: a report whose citations cannot be read is left out, not taken for uncited" \
   '[ $rc -eq 1 ] && [ ! -e "$scratch/urgent.reports" ] && grep -q "tomorrow retries" "$work/err"' "rc=$rc $(cat "$work/err")"
@@ -313,7 +282,7 @@ make_task select feeding-back-urgent
 mk_issue 40 OPEN "run-report,P1-high" "urgent"
 set_reports 40
 cited_by 40
-echo '[]' > "$G/digests.json"
+echo '[]' > "$G/issue-list.digests"
 run feeding-back.sh select
 check "select: with no open weekly digest it is refused, naming why, and selects nothing" \
   '[ $rc -eq 2 ] && grep -q "REFUSED: no weekly digest is open" "$work/err" && [ ! -e "$scratch/urgent.reports" ]' "rc=$rc $(cat "$work/err")"
@@ -407,5 +376,7 @@ if command -v spoolway > /dev/null; then
 else
   fail "spoolway is on PATH"
 fi
+
+check "no call reached a route without a fixture" '[ ! -s "$FAKE_GH_MISSES" ]' "$(sort -u "$FAKE_GH_MISSES")"
 
 [ "$failures" -eq 0 ]

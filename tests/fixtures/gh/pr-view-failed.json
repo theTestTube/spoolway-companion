@@ -1,0 +1,13 @@
+{
+  "command": [
+    "gh",
+    "pr",
+    "view",
+    "https://github.com/theTestTube/spoolway-companion/pull/999999999",
+    "--json",
+    "state"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "GraphQL: Could not resolve to a PullRequest with the number of 999999999. (repository.pullRequest)\n"
+}

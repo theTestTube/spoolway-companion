@@ -1,0 +1,11 @@
+{
+  "command": [
+    "gh",
+    "api",
+    "repos/theTestTube/spoolway-companion/issues/999999999/timeline",
+    "--paginate"
+  ],
+  "exit": 1,
+  "stdout": "{\"message\":\"Not Found\",\"documentation_url\":\"https://docs.github.com/rest/issues/timeline#list-timeline-events-for-an-issue\",\"status\":\"404\"}",
+  "stderr": "gh: Not Found (HTTP 404)\n"
+}

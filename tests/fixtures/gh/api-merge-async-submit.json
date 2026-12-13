@@ -1,0 +1,16 @@
+{
+  "command": [
+    "gh",
+    "api",
+    "--method",
+    "PUT",
+    "repos/theTestTube/spoolway-companion/pulls/97/merge-async",
+    "-f",
+    "merge_method=merge",
+    "-f",
+    "sha=54e12c5d8adf3fcaf13004933a7ac1154c23c03f"
+  ],
+  "exit": 0,
+  "stdout": "{\"status\":\"pending\",\"details\":{\"message\":\"Merge request enqueued.\",\"uuid\":\"a53844c0-1807-4572-9b2c-ef165fe7b1a8\",\"merge_method\":\"merge\",\"merge_action\":\"default\",\"expected_head_sha\":\"54e12c5d8adf3fcaf13004933a7ac1154c23c03f\",\"bypass_rules\":false}}",
+  "stderr": ""
+}

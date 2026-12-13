@@ -1,0 +1,13 @@
+{
+  "command": [
+    "gh",
+    "issue",
+    "view",
+    "https://github.com/theTestTube/spoolway-companion/issues/95",
+    "--json",
+    "state,stateReason,labels,body,comments,title,url,createdAt"
+  ],
+  "exit": 0,
+  "stdout": "{\"body\":\"A throwaway issue for capturing gh answers.\\n\\n## Acceptance criteria\\n\\n- [x] Nothing to do.\",\"comments\":[{\"id\":\"IC_kwDOV0txdc8AAAAByaSpeg\",\"author\":{\"login\":\"theTestTube\"},\"authorAssociation\":\"OWNER\",\"body\":\"A throwaway comment.\",\"createdAt\":\"2026-12-13T18:37:31Z\",\"includesCreatedEdit\":false,\"isMinimized\":false,\"minimizedReason\":\"\",\"reactionGroups\":[],\"url\":\"https://github.com/theTestTube/spoolway-companion/issues/95#issuecomment-7677979002\",\"viewerDidAuthor\":true}],\"createdAt\":\"2026-12-13T18:37:27Z\",\"labels\":[{\"id\":\"LA_kwDOV0txdc8AAAADD7i0mQ\",\"name\":\"enhancement\",\"description\":\"New feature or request\",\"color\":\"a2eeef\"}],\"state\":\"OPEN\",\"stateReason\":\"\",\"title\":\"gh-fixtures-20261213183726: a throwaway issue\",\"url\":\"https://github.com/theTestTube/spoolway-companion/issues/95\"}\n",
+  "stderr": ""
+}

@@ -1,0 +1,13 @@
+{
+  "command": [
+    "gh",
+    "pr",
+    "checks",
+    "https://github.com/theTestTube/spoolway-companion/pull/98",
+    "--json",
+    "name,bucket,link"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "no checks reported on the 'gh-fixtures-20261213183726-conflict' branch\n"
+}

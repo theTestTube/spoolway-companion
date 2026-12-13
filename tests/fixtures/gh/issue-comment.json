@@ -1,0 +1,13 @@
+{
+  "command": [
+    "gh",
+    "issue",
+    "comment",
+    "https://github.com/theTestTube/spoolway-companion/issues/95",
+    "--body",
+    "A throwaway comment."
+  ],
+  "exit": 0,
+  "stdout": "https://github.com/theTestTube/spoolway-companion/issues/95#issuecomment-7677979002\n",
+  "stderr": ""
+}

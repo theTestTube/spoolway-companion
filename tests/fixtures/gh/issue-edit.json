@@ -1,0 +1,13 @@
+{
+  "command": [
+    "gh",
+    "issue",
+    "edit",
+    "https://github.com/theTestTube/spoolway-companion/issues/95",
+    "--remove-label",
+    "enhancement"
+  ],
+  "exit": 0,
+  "stdout": "https://github.com/theTestTube/spoolway-companion/issues/95\n",
+  "stderr": ""
+}

@@ -1,0 +1,12 @@
+{
+  "command": [
+    "gh",
+    "repo",
+    "view",
+    "--json",
+    "nameWithOwner"
+  ],
+  "exit": 0,
+  "stdout": "{\"nameWithOwner\":\"theTestTube/spoolway-companion\"}\n",
+  "stderr": ""
+}
