@@ -72,7 +72,7 @@ steps:
   # No objective run-report thresholds are set for this type yet, so there is no `signals` step:
   # the only run report this pipeline files is an urgent finding, a lane's judgment, at once.
   - id: report
-    description: Write the run's retrospective into the handoff, its findings on the weekly digest issue, and a run report only above the threshold.
+    description: Write the run's retrospective into the handoff and its findings on the weekly digest issue; an urgent finding is the only run report this pipeline files.
     agent: claude
     prompt: architecting-report
     model: claude-opus-5-5
