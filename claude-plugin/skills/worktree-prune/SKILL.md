@@ -6,7 +6,8 @@ description: Use when the owner asks to audit or remove the worktree workspaces 
 # worktree-prune
 
 `audit` lists every workspace that is a linked worktree, except task worktrees, as one
-tab-separated line. It writes nothing and runs no mutating command.
+tab-separated line. It writes nothing and runs no mutating command. It may end with a section of
+stale per-path plugin records; those are the owner's to clean, never the script's.
 
 ## Audit
 
@@ -43,6 +44,11 @@ tab-separated line. It writes nothing and runs no mutating command.
    whether a workspace is safe to remove. A `pending` or `ask` workspace is kept.
 7. The base is each checkout's `origin/HEAD`, read from the checkout, never a fixed branch name.
    A checkout under a `*/worktrees/task-*` root is left out of the table: the pipeline owns those.
+8. `audit` may end with a `# stale plugin records` section: the per-path `project` records in
+   Claude Code's plugin registry `$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json` whose
+   `projectPath` no longer exists, one line each as plugin id, project path and revision. These
+   records are the owner's to clean, by hand or with the setup skill's `prune`, and this skill
+   never edits that file: the script reads it only. No stale record, or no file, means no section.
 
 ## Remove
 

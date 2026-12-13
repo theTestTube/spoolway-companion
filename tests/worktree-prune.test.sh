@@ -193,6 +193,21 @@ echo '[{"number":11,"state":"OPEN"}]' > "$work/fix/open.json"
 echo '[{"number":12,"state":"MERGED"}]' > "$work/fix/merged.json"
 echo '[{"number":13,"state":"MERGED"}]' > "$work/fix/extra.json"
 
+# A per-path plugin registry with one record for a live directory and one for a missing one.
+# `audit` must report the missing one only, and leave the file byte-identical.
+export CLAUDE_CONFIG_DIR="$work/claude"
+mkdir -p "$CLAUDE_CONFIG_DIR/plugins" "$work/live-project"
+cat > "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json" <<EOF
+{"version":2,"plugins":{
+  "plugin@market":[
+    {"scope":"user","installPath":"/cache/u","gitCommitSha":"aaaa11112222333344445555"},
+    {"scope":"project","projectPath":"$work/live-project","gitCommitSha":"bbbb11112222333344445555"},
+    {"scope":"project","projectPath":"$work/gone-project","gitCommitSha":"cccc11112222333344445555"}
+  ]
+}}
+EOF
+cp "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json" "$work/plugins.before"
+
 export PATH="$work/bin:$PATH"
 export HERDR_CALLS="$work/herdr.calls" HERDR_FIXTURE="$work/herdr.json" HERDR_AGENTS="$work/agents.json"
 export GH_CALLS="$work/gh.calls" GH_FIXTURE_DIR="$work/fix"
@@ -237,6 +252,21 @@ check "herdr sees only read calls" "[ -s \"\$HERDR_CALLS\" ] && ! grep -qvE '^(w
 check "herdr was asked to list workspaces" "grep -qx 'workspace list' \"\$HERDR_CALLS\""
 check "herdr was asked to list agents" "grep -qx 'agent list' \"\$HERDR_CALLS\""
 check "gh was asked about the open branch" "grep -q -- '--head open' \"\$GH_CALLS\""
+
+stale_line=$(printf 'plugin@market\t%s\tcccc11112222' "$work/gone-project")
+check "audit ends with a stale plugin records section naming the missing record" \
+  "grep -qxF '# stale plugin records' \"$work/out\" && grep -qxF \"\$stale_line\" \"$work/out\""
+check "audit does not list the plugin record whose directory still exists" \
+  "! grep -qF '$work/live-project' \"$work/out\""
+check "audit leaves the plugin registry byte-identical" \
+  "cmp -s \"$work/plugins.before\" \"\$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json\""
+
+# No plugin file: audit still exits 0 and prints no section.
+rm -f "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json"
+out=$(bash "$script" audit 2> "$work/stderr"); st=$?
+printf '%s\n' "$out" > "$work/out-noplugin"
+check "audit with no plugin file exits 0 and prints no stale section" \
+  "[ $st -eq 0 ] && ! grep -qF '# stale plugin records' \"$work/out-noplugin\""
 
 [ -f "$skill" ] && grep -q '^name: worktree-prune$' "$skill" \
   && pass "skill has its name" || fail "skill has its name"

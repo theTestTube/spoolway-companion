@@ -3,7 +3,10 @@
 #
 # `audit` lists every herdr workspace that is a linked worktree, except task worktrees, as one
 # tab-separated line: workspace id, repository, checkout path, branch, changed-file count,
-# local-only commit count, in-base, pull requests, agents, class.
+# local-only commit count, in-base, pull requests, agents, class. It ends with a section listing
+# the per-path plugin records in Claude Code's installed-plugins file whose directory is gone: a
+# `# stale plugin records` line, then one tab-separated `plugin id, project path, revision` line
+# each. `audit` reads that file and never edits it. No stale record, or no file, means no section.
 #
 # `remove <workspace>...` re-reads each named workspace and refuses any that is not `done`, with
 # a non-zero exit and the workspace named. Each `done` one has its non-empty `.scratch/` archived
@@ -11,7 +14,8 @@
 # `--force`), and is confirmed gone from the filesystem and from git's worktree list.
 #
 # Read-only except `remove`: `audit` calls no mutating herdr command and writes nothing. Both call
-# `herdr workspace list` and `herdr agent list`; `audit` calls nothing else.
+# `herdr workspace list` and `herdr agent list`; `audit` runs no other command, and also reads
+# Claude Code's installed-plugins file for its stale-record section.
 #
 # Usage: worktree-prune.sh audit
 #        worktree-prune.sh remove <workspace>...
@@ -147,10 +151,36 @@ inspect() {
     "$repo" "$branch" "$changed" "$localonly" "$in_base" "$prs" "$class"
 }
 
+# installed_plugins: Claude Code's per-path plugin registry, under `CLAUDE_CONFIG_DIR`.
+installed_plugins() {
+  printf '%s\n' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json"
+}
+
+# stale_plugin_records: one tab-separated line per project-scope record in the installed-plugins
+# file whose `projectPath` no longer exists: plugin id, project path, short revision. Reads the
+# file only; prints nothing when it is absent or holds no stale record.
+stale_plugin_records() {
+  local file id path rev
+  file=$(installed_plugins)
+  [ -f "$file" ] || return 0
+  while IFS=$'\t' read -r id path rev; do
+    [ -n "$path" ] || continue
+    [ -e "$path" ] && continue
+    printf '%s\t%s\t%s\n' "$id" "$path" "$rev"
+  done < <(jq -r '
+    .plugins // {} | to_entries[]? as $p
+    | $p.value[]?
+    | select(type == "object")
+    | select(.scope == "project")
+    | [ $p.key, (.projectPath // ""), ((.gitCommitSha // .version // "") | tostring | .[0:12]) ]
+    | @tsv' "$file" 2> /dev/null)
+}
+
 # cmd_audit: print the table described at the top of this file. Writes nothing.
 cmd_audit() {
   local agents agent_rows rows workspace path root line
   local repo branch changed localonly in_base prs class agents_for
+  local stale
 
   agents=$(herdr agent list 2> /dev/null) || true
   agent_rows=$(printf '%s\n' "$agents" | jq -r '
@@ -161,21 +191,28 @@ cmd_audit() {
     | @tsv' 2> /dev/null) || true
 
   rows=$(workspace_rows)
-  [ -n "$rows" ] || exit 0
+  if [ -n "$rows" ]; then
+    while IFS=$'\t' read -r workspace path root; do
+      [ -n "$path" ] || continue
+      case $path in */worktrees/task-*) continue ;; esac
+      [ -d "$path" ] || continue
 
-  while IFS=$'\t' read -r workspace path root; do
-    [ -n "$path" ] || continue
-    case $path in */worktrees/task-*) continue ;; esac
-    [ -d "$path" ] || continue
+      line=$(inspect "$path")
+      IFS=$'\x1f' read -r repo branch changed localonly in_base prs class <<< "$line"
 
-    line=$(inspect "$path")
-    IFS=$'\x1f' read -r repo branch changed localonly in_base prs class <<< "$line"
+      agents_for=$(printf '%s\n' "$agent_rows" | awk -F '\t' -v w="$workspace" '$1 == w { if (n++) printf ", "; printf "%s", $2 } END { if (n) printf "\n" }')
 
-    agents_for=$(printf '%s\n' "$agent_rows" | awk -F '\t' -v w="$workspace" '$1 == w { if (n++) printf ", "; printf "%s", $2 } END { if (n) printf "\n" }')
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+        "$workspace" "$repo" "$path" "$branch" "$changed" "$localonly" "$in_base" "$prs" "$agents_for" "$class"
+    done <<< "$rows"
+  fi
 
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-      "$workspace" "$repo" "$path" "$branch" "$changed" "$localonly" "$in_base" "$prs" "$agents_for" "$class"
-  done <<< "$rows"
+  # The stale per-path records are the owner's to clean (#44); this only lists them.
+  stale=$(stale_plugin_records)
+  if [ -n "$stale" ]; then
+    printf '# stale plugin records\n'
+    printf '%s\n' "$stale"
+  fi
 
   exit 0
 }
