@@ -31,10 +31,13 @@ narrows the skill to this pipeline.
   handoff note.
 - The pull request, when the run opened one: `gh pr list --head "$(git rev-parse --abbrev-ref HEAD)"
   --json url,title`.
-- The transcripts of the earlier lanes of this task. They are the `.jsonl` files under
-  `~/.claude/projects/<dir>/`, where `<dir>` is `$SPOOLWAY_WORKTREE` with every `/` and `.`
-  turned into `-`. List them newest first: the newest is your own session, still being written,
-  so read the others.
+- The transcripts of the earlier lanes of this task. A Claude lane writes them as the `.jsonl`
+  files under `~/.claude/projects/<dir>/`, where `<dir>` is `$SPOOLWAY_WORKTREE` with every `/`
+  and `.` turned into `-`. A pi lane writes them under `~/.pi/agent/sessions/`, in the directory
+  that holds `$PI_SESSION_FILE`, named `$SPOOLWAY_WORKTREE` with its leading `/` dropped and
+  every `/`, `\` and `:` turned into `-`, wrapped in `--`. Read the store the lane's agent
+  writes: list it newest first and read the others, since the newest is your own session, still
+  being written. A command step has no session: its evidence is the step logs.
 
 ## How to do it here
 
@@ -47,6 +50,21 @@ narrows the skill to this pipeline.
    documented nothing and opened none.
 4. A run with nothing worth changing still leaves the notes of step 3.
 5. Pass the step in every case. A transcript you cannot find is a candidate of its own.
+
+## The run report
+
+Whether this run files a run report is not yours to weigh. The `signals` step before you measured
+the run against the thresholds in the pipeline file and left its verdict where the command below
+finds it. After the retrospective, run exactly this, once:
+
+    scripts/spoolway/run-report.sh file
+
+- It prints `nothing to file` for a clean run: file nothing, and say so in your one-line message.
+- It prints the URL of the one issue it opened, or of the one already there for this run: leave
+  the URL as a handoff note.
+- It exits 2 with a line starting `REFUSED:` when the tracker did not take the report. Do not
+  retry, and do not file it anywhere else. Leave one handoff note, "run report not filed:
+  <the REFUSED line>", and pass the step: a person files it from the note.
 
 ## Findings
 

@@ -74,6 +74,29 @@ run_not_executable() {
   done
 }
 
+# subset_prompt_scripts <root>: a prompt .spoolway/types.subset names sources or runs a shipped
+# scripts/spoolway/<name>.sh the subset leaves out, so the types would never take it and the lane
+# would fail on the first line that sources it. Only a path the manifest ships counts: checks.sh,
+# handover.sh and the extra-*.sh are the consumer's own, are not in the subset, and are not
+# reported.
+subset_prompt_scripts() {
+  local root=$1 subset=$1/.spoolway/types.subset manifest=$1/claude-plugin/spoolway/types.manifest
+  [ -f "$subset" ] && [ -r "$manifest" ] || return 0
+  local declared p f s shipped
+  declared=$({ grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$subset" || true; } \
+    | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+  shipped=$(cut -f2 "$manifest" | grep -E '^scripts/spoolway/[a-z0-9-]+\.sh$' | LC_ALL=C sort -u)
+  while IFS= read -r p; do
+    case "$p" in .spoolway/prompts/*) ;; *) continue ;; esac
+    f="$root/$p"
+    [ -f "$f" ] || continue
+    for s in $(grep -oE 'scripts/spoolway/[a-z0-9-]+\.sh' "$f" | LC_ALL=C sort -u); do
+      grep -qxF -- "$s" <<<"$shipped" || continue
+      grep -qxF -- "$s" <<<"$declared" || echo "$p: sources or runs $s, which the subset leaves out"
+    done
+  done <<<"$declared"
+}
+
 # --- The real tree ---------------------------------------------------------------------------
 
 check "every pipeline ends with collect" '[ -z "$(collect_last "$repo")" ]' "$(collect_last "$repo")"
@@ -82,13 +105,17 @@ check "no Architecting or Feeding-back prompt carries app-only words" '[ -z "$(a
 check "no file writes a closing keyword before an issue" '[ -z "$(closing_keywords "$repo")" ]' "$(closing_keywords "$repo")"
 check "extra-handover's timeout is at least ci's" '[ -z "$(handover_timeout "$repo")" ]' "$(handover_timeout "$repo")"
 check "every run: script the types ship is executable" '[ -z "$(run_not_executable "$repo")" ]' "$(run_not_executable "$repo")"
+check "every script a taken prompt sources or runs is in the subset" '[ -z "$(subset_prompt_scripts "$repo")" ]' "$(subset_prompt_scripts "$repo")"
 
 # --- Mutations: a copy of the types and the tests, one rule broken at a time -------------------
 
 mutant() { # mutant <name>: a fresh copy under $work/<name>, its path on stdout
   local d="$work/$1"
-  mkdir -p "$d/claude-plugin/spoolway" "$d/tests"
+  mkdir -p "$d/claude-plugin/spoolway" "$d/tests" "$d/.spoolway"
   cp -r "$repo/claude-plugin/spoolway/types" "$d/claude-plugin/spoolway/types"
+  cp "$repo/claude-plugin/spoolway/types.manifest" "$d/claude-plugin/spoolway/types.manifest"
+  cp "$repo/.spoolway/types.subset" "$d/.spoolway/types.subset"
+  cp -RL "$repo/.spoolway/prompts" "$d/.spoolway/prompts"
   echo "$d"
 }
 types_of() { echo "$1/claude-plugin/spoolway/types/setup"; }
@@ -115,6 +142,10 @@ for s in merge.sh ci.sh; do
   chmod -x "$m/claude-plugin/spoolway/types/scripts/spoolway/$s"
   check "mutation: a non-executable $s fails" '[ -n "$(run_not_executable "$m")" ]'
 done
+
+m=$(mutant subset-missing-script)
+sed -i '/^scripts\/spoolway\/lane-env\.sh$/d' "$m/.spoolway/types.subset"
+check "mutation: a taken prompt sourcing a script the subset lacks fails" '[ -n "$(subset_prompt_scripts "$m")" ]'
 
 m=$(mutant base-main)
 printf '  base: main\n' >> "$(types_of "$m")/templates/tasks/developing.md"

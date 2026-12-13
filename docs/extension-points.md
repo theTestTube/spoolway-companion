@@ -49,6 +49,11 @@ empty, else the last `PIN_DRIFT_PROTECTED=` line of `.spoolway/companion.env` in
 directory, trailing blanks, a leading `./` and a trailing `/` taken off. It does not follow
 `COMPANION_ENV_FILE` and does not strip quotes, so write that value unquoted.
 
+The hook's escape hatch, `SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK=false`, is read from the
+environment only, never from `companion.env`: set it in the environment Claude Code (or the
+spoolway dispatcher that starts its lanes) starts in, so a lane whose branch carries an older lock
+is not denied writes while the install is ahead. Any other value, or none, denies.
+
 ### Keys the shipped scripts read
 
 | Key | Read by | Meaning | Without it |
@@ -304,8 +309,10 @@ Nothing is pulled in for you: a pipeline's prompts, its task template and every 
 steps run (`lib.sh` always, then `ci.sh`, `collect.sh`, `dod.sh`, `pins.sh`, `run-report.sh`,
 `feeding-back.sh`, `findings.sh` as the steps name them) must each be listed. `spoolway pipeline
 check` reports a step whose script or prompt is missing. Without the file, every path is taken.
-The file is the consumer's: `types.sh` never writes it, and the setup skill writes it only when it is missing. The companion's own
-`.spoolway/types.subset` is a worked example.
+The file is the consumer's: `types.sh` never writes it. The setup skill writes it when it is
+missing, and on a bump or `apply` it appends every path the consumer's pipelines make it take and
+the file lacks (the shipped helper scripts a later revision added), keeping the file's own lines
+and comments. The companion's own `.spoolway/types.subset` is a worked example.
 
 ## The missing-plugin hook
 
