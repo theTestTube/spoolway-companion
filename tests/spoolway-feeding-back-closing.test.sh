@@ -160,6 +160,19 @@ check "counts: no comment or body writes a closing keyword before an issue" \
 run feeding-back.sh counts
 check "counts: a second call posts and closes nothing" '[ $rc -eq 0 ] && [ "$(closes)" = 0 ] && ! grep -q "issue comment" "$CALLS" && grep -q "already posted" "$work/out"' "rc=$rc $(cat "$work/err")"
 
+# A report two issues cite closes only once both are closed, and reads back as completed.
+make_task counts
+mk_issue 10 OPEN "run-report" "a report with two targets"
+mk_issue 20 CLOSED "" "$(origin 10)"
+mk_issue 21 CLOSED "" "no list here" "$(origin 10)"
+set_reports 10
+cited_by 10 20 21
+printf 'received: 0\n' > "$scratch/intake.md"
+run feeding-back.sh counts
+check "counts: a report every citing issue of which is closed reads back closed as completed" \
+  '[ $rc -eq 0 ] && jq -e ".state == \"CLOSED\" and .stateReason == \"COMPLETED\"" "$(key 10).issue" > /dev/null && grep -qF "$R/20" "$BODY_DIR/close-10.txt" && grep -qF "$R/21" "$BODY_DIR/close-10.txt" && grep -qF -- "- Closed as completed, all its targets done: $R/10" "$(last_body)"' \
+  "rc=$rc $(cat "$work/err") $(cat "$(key 10).issue" "$CALLS")"
+
 # A citation is a bullet of the list right after an `Origin...:` line, and nothing looser.
 make_task counts
 mk_issue 10 OPEN "run-report" "a report with only a bare bullet on it"

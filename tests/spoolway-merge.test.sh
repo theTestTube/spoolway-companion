@@ -917,6 +917,15 @@ check "an issue without run-report is ignored, and so is a digest comment URL" \
   '! closed_issue "$r3" && ! grep -q "issue comment $r3" "$CALLS" && ! grep -q "issuecomment-99" "$CALLS" && [ $rc -eq 0 ]' "rc=$rc $(cat "$CALLS")"
 check "the second target is never touched" '! grep -q "issue comment $other" "$CALLS" && ! closed_issue "$other"' "$(cat "$CALLS")"
 
+# A rerun of the step: the report already carries the partly-corrected comment, as `gh issue view`
+# now answers it, so it is not posted again.
+rm "$STATE"/pr-*-open-*
+pr_merged "$app" task/t1 "$url"
+run_merge
+check "a rerun does not repeat the partly-corrected comment, and the report stays open" \
+  '[ $rc -eq 0 ] && grep -qF "run report $r2 already carries the partly-corrected comment" "$work/out" && [ "$(grep -c "^gh issue comment $r2 " "$CALLS")" = 1 ] && ! closed_issue "$r2" && jq -e --arg t "$tk" "(.state == \"OPEN\") and ([.comments[].body | select(contains(\"partly corrected by \" + \$t))] | length == 1)" "$STATE/$(urlkey "$r2").issue" > /dev/null' \
+  "rc=$rc $(cat "$work/out" "$work/err" "$STATE/$(urlkey "$r2").issue")"
+
 # The second target closes: the report is no longer held open. A comment of the ticket carries the list.
 merged_ticket "$tk" "Fix it." $'Origin, from the weekly digest https://github.com/o/app/issues/1:\n- '"$r2"
 issue_json "$r2" OPEN "run-report" "Another run report."
