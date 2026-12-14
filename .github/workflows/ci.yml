@@ -68,3 +68,28 @@ jobs:
 
       - name: Lint .wiki/
         run: python3 "$LLM_WIKI/bin/llm-wiki" lint .wiki
+
+  # The suites replay answers captured from GitHub once (tests/fixtures/gh/). This job reads closed
+  # objects of this repository and fails when an answer lost a key of its fixture; when GitHub does
+  # not answer it ends green with a warning. It reads only, with a token that can do no more, and it
+  # is not a gate: the Gates job and scripts/spoolway/checks.sh stay offline.
+  github-shapes:
+    name: GitHub answer shapes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      issues: read
+      pull-requests: read
+      statuses: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Compare the keys of GitHub's answers with the fixtures'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tests/gh-shapes.sh
