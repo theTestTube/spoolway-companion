@@ -953,13 +953,15 @@ check "a failed report close blocks and names the report" \
   '[ $rc -ne 0 ] && grep -qF "$r1" "$REPORTS" && grep -q "could not close the run report" "$REPORTS"' "rc=$rc reports=$(cat "$REPORTS")"
 unset tk r1 r2 r3 other
 
-# --- 11. The merged labels equal the workflow's list ------------------------------------------
+# --- 11. The stripped labels equal the workflow's list ------------------------------------------
 
-merge_labels=$(sed -n 's/^close_labels=(\(.*\))$/\1/p' "$shipped/merge.sh")
+merge_labels=$(sed -n 's/^TRACKER_QUEUE_LABELS=(\(.*\))$/\1/p' "$shipped/tracker.sh")
 workflow="$exit_repo/claude-plugin/templates/github/workflows/spoolway-issues.yml"
 workflow_labels=$(sed -n '/for (const label of \[/,/\]\+)/p' "$workflow" | grep -oE "'[^']+'" | tr -d "'" | tr '\n' ' ' | sed 's/ $//')
-check "merge.sh and the workflow strip the same labels" \
-  '[ -n "$merge_labels" ] && [ "$merge_labels" = "$workflow_labels" ]' "merge.sh: '$merge_labels' workflow: '$workflow_labels'"
+check "the tracker module and the workflow strip the same labels" \
+  '[ -n "$merge_labels" ] && [ "$merge_labels" = "$workflow_labels" ]' "tracker.sh: '$merge_labels' workflow: '$workflow_labels'"
+check "neither merge.sh nor feeding-back.sh lists the queue-state labels of its own" \
+  '! grep -qF "spoolway:review needs-triage" "$shipped/merge.sh" "$shipped/feeding-back.sh"'
 
 # --- 12. The pipeline: merge after dod and before signals, repin behind it ---------------------
 

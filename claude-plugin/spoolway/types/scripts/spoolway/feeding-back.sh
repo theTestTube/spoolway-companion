@@ -119,6 +119,12 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=lib.sh
 . "$here/lib.sh"
+if [ ! -f "$here/tracker.sh" ]; then
+  echo "ENVIRONMENT: feeding-back: scripts/spoolway/tracker.sh is missing beside feeding-back.sh. Add \`scripts/spoolway/tracker.sh\` to .spoolway/types.subset when the repository has one, run \`/spoolway-companion:spoolway-types\` and commit what it writes" >&2
+  exit 64
+fi
+# shellcheck source=tracker.sh
+. "$here/tracker.sh"
 
 NEEDS_TRIAGE=needs-triage
 MVP=mvp
@@ -196,23 +202,26 @@ note() {
 # err_line: the first line the tracker last said, for a note.
 err_line() { head -1 "$err" 2> /dev/null | cut -c1-200 || true; }
 
-# CLOSE_LABELS: the queue-state labels a run report loses when it closes. `run-report` stays. The
-# same list as `close_labels` of merge.sh and the closing workflow: keep the three equal.
-close_labels=(spoolway:in-progress spoolway:review needs-triage needs-info ready-for-agent ready-for-human)
 URGENT_LABELS=(P1-high bug)
 
 # close_report <url> <completed | "not planned"> <comment> <labels, comma separated>: comments,
-# closes and removes the queue-state labels the report carries. Fails, with `err` holding why,
-# only when the close itself was refused; a label that stays is a note.
+# closes and removes the queue-state labels the report carries. Fails, with `err` holding why, when
+# the close was refused or the report does not read back as closed; a label that stays is a note.
 close_report() {
-  local url=$1 reason=$2 text=$3 has=$4 l
-  gh issue close "$url" --reason "$reason" --comment "$text" < /dev/null > /dev/null 2> "$err" || return 1
-  for l in "${close_labels[@]}"; do
-    case ",$has," in *",$l,"*) ;; *) continue ;; esac
-    if ! gh issue edit "$url" --remove-label "$l" < /dev/null > /dev/null 2> "$err"; then
-      note "$url is closed but kept the label $l: $(err_line)"
-    fi
+  local url=$1 rc=0 i
+  tracker_close_issue "$url" "$2" "$3" "$(printf '%s' "$4" | tr ',' '\n')" || rc=$?
+  if [ "$rc" = 1 ]; then
+    printf '%s\n' "$tracker_close_error" > "$err"
+    return 1
+  fi
+  for i in "${!tracker_kept_labels[@]}"; do
+    printf '%s\n' "${tracker_kept_errors[i]}" > "$err"
+    note "$url is closed but kept the label ${tracker_kept_labels[i]}: $(err_line)"
   done
+  if [ "$tracker_state_after" != CLOSED ]; then
+    echo "it did not read back as closed" > "$err"
+    return 1
+  fi
 }
 
 # report_repo: the repository the run reports live in, or a note and failure.
@@ -232,57 +241,25 @@ open_reports() {
     --jq '.[] | [.url, ([.labels[].name] | join(","))] | @tsv' < /dev/null 2> "$err"
 }
 
-# cites <issue-url> <cited-url> <its `gh issue view --json body,comments` file> [team]: whether the
-# issue holds the line `- <cited-url>` and nothing else in its body or in a comment. With `team`,
-# only text the team wrote counts. Exit 0 yes, 1 no, 2 the tracker refused.
+# cites <issue-url> <cited-url> <its `gh issue view --json body,comments` file>: whether the team
+# already cites the URL in an `Origin` list on the issue. Exit 0 yes, 1 no, 2 the tracker refused.
 cites() {
-  local c=$1 r=$2 json=$3 assoc=
-  if [ -n "${4:-}" ]; then
-    assoc=$(gh api "repos/${c#https://github.com/}" --jq .author_association < /dev/null 2> "$err") || return 2
-  fi
-  if [ -n "${4:-}" ]; then
-    jq -r --arg a "$assoc" "[(select(\$a | $TEAM) | .body // \"\"), (.comments[]? | select(.authorAssociation | $TEAM) | .body // \"\")] | .[]" "$json"
-  else
-    jq -r '[.body // ""] + [.comments[]?.body // ""] | .[]' "$json"
-  fi | tr -d '\r' | sed -E 's/[[:space:]]+$//' | grep -xF -- "- $r" > /dev/null
+  local assoc
+  assoc=$(gh api "repos/${1#https://github.com/}" --jq .author_association < /dev/null 2> "$err") || return 2
+  tracker_origin_urls "$TEAM" "$assoc" < "$3" | grep -xF -- "$2" > /dev/null
 }
 
-# origin_citers <url> [team]: one line per issue that cites the URL in an `Origin` list: its state,
-# URL, state reason and labels, tab separated. A citation is a line `- <url>` and nothing else in the
-# issue's body or in any of its comments, so a URL with `#issuecomment-` never counts. The URL's
-# cross-referenced timeline events only propose candidates; each is read and its lines
-# checked. With `team` (a participant issue's mirrors), a candidate must also be in a repository of
-# the digest's owner other than the cited one, and the line written by the team. Fails when the
-# timeline or a read fails, so the caller never takes an unread issue for an uncited one.
+# origin_citers <url> [team]: the issues that cite the URL in an `Origin` list, as `tracker_citers`
+# gives them. With `team` (a participant issue's mirrors), a candidate must also be in a repository
+# of the digest's owner other than the cited one, and the list written by the team. Fails, with
+# `err` holding why, when the timeline or a read fails, so the caller never takes an unread issue
+# for an uncited one.
 origin_citers() {
-  local r=$1 team=${2:-} cands c json path found
-  path=${r#https://github.com/}
-  if ! cands=$(gh api "repos/$path/timeline" --paginate \
-    --jq '.[] | select(.event == "cross-referenced") | .source.issue.html_url // empty' < /dev/null 2> "$err"); then
-    return 1
+  if [ -n "${2:-}" ]; then
+    tracker_citers "$1" "${digest_repo%%/*}" "$TEAM" 2> "$err"
+  else
+    tracker_citers "$1" 2> "$err"
   fi
-  cands=$(printf '%s\n' "$cands" | sort -u)
-  json=$scratch/origin.json
-  while IFS= read -r c; do
-    [ -n "$c" ] && [ "$c" != "$r" ] || continue
-    printf '%s\n' "$c" | grep -Eq '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[0-9]+$' || continue
-    if [ -n "$team" ]; then
-      case "$(issue_repo "$c")" in
-        "$(issue_repo "$r")") continue ;;
-        "${digest_repo%%/*}"/*) ;;
-        *) continue ;;
-      esac
-    fi
-    gh issue view "$c" --json state,stateReason,labels,body,comments < /dev/null > "$json" 2> "$err" || return 1
-    found=0
-    cites "$c" "$r" "$json" "$team" || found=$?
-    [ "$found" -ne 2 ] || return 1
-    if [ "$found" -eq 0 ]; then
-      printf '%s\t%s\t%s\t%s\n' "$(jq -r .state "$json")" "$c" "$(jq -r '.stateReason // ""' "$json")" \
-        "$(jq -r '[.labels[]?.name] | join(", ")' "$json")"
-    fi
-  done <<< "$cands"
-  rm -f "$json"
 }
 
 # search_pause: spaces two searches.
@@ -551,7 +528,7 @@ write_origins() {
     found=2
     if gh issue view "$mnum" --repo "$mrepo" --json body,comments < /dev/null > "$json" 2> "$err"; then
       found=0
-      cites "https://github.com/$mrepo/issues/$mnum" "$url" "$json" team || found=$?
+      cites "https://github.com/$mrepo/issues/$mnum" "$url" "$json" || found=$?
     fi
     rm -f "$json"
     if [ "$found" -eq 2 ]; then

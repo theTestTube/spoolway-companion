@@ -38,7 +38,7 @@
 # A pull request counts as merged when it reads `MERGED`, whatever the asynchronous merge endpoint
 # answers. The endpoint's `status` only ends the wait early (`merged`) or blocks (`failed`); any
 # other answer keeps waiting, up to MERGE_WAIT_SECONDS (default 300). Both are read through
-# tracker.sh, the tracker module.
+# tracker.sh, the tracker module, which also closes the issues and reads their `Origin` lists.
 #
 # The script is idempotent: a resume skips the pull requests that merged, re-reads the rest and
 # continues. A merge that fails after an earlier one went in blocks, naming every pull request that
@@ -136,11 +136,6 @@ case "$wait_seconds$poll_seconds$issue_wait_seconds$issue_poll_seconds$merge_wai
 esac
 
 cd "$root"
-
-# The queue-state labels the workflow strips on a close. Keep this list equal to the workflow's
-# (claude-plugin/templates/github/workflows/spoolway-issues.yml); tests/spoolway-merge.test.sh fails
-# when the two differ.
-close_labels=(spoolway:in-progress spoolway:review needs-triage needs-info ready-for-agent ready-for-human)
 
 # refuse <message>: block the task through that pattern and exit non-zero. The message is one line:
 # newlines become spaces, since `spoolway report -m` records a line.
@@ -669,17 +664,20 @@ fi
 merged_text=$(printf '%s, ' "${merged_urls[@]}" 2> /dev/null || true)
 merged_text=${merged_text%, }
 
-# origin_urls: reads one or more `gh issue view --json body,comments` documents' worth of JSON on
-# stdin and prints every issue URL an `Origin` list cites, one per line. An `Origin` list is the
-# bullet lines that follow a line starting `Origin` and ending in a colon, in the body and in each
-# comment; it ends at the first line that is not a bullet. Only a bare issue URL counts: a
-# `#issuecomment-` URL (a digest finding) is ignored.
-origin_urls() {
-  jq -r '(.body // ""), "", (.comments[]? | (.body // ""), "")' | tr -d '\r' | awk '
-    /^Origin.*:[ \t]*$/ { on = 1; next }
-    on && /^- https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/[0-9]+[ \t]*$/ { sub(/[ \t]+$/, ""); print substr($0, 3); next }
-    on && /^- / { next }
-    { on = 0 }'
+# close_issue <url> <comment> <labels, one per line> <what> [<close refused message>]: closes the
+# issue as completed through the tracker module; any part of it that did not hold blocks.
+close_issue() {
+  local url=$1 comment=$2 labels=$3 what=$4 refused=$5 rc=0
+  tracker_close_issue "$url" completed "$comment" "$labels" || rc=$?
+  if [ "$rc" = 1 ]; then
+    printf '%s\n' "$tracker_close_error" >&2
+    refuse "$refused"
+  fi
+  if [ "${#tracker_kept_labels[@]}" -gt 0 ]; then
+    printf '%s\n' "${tracker_kept_errors[@]}" >&2
+    refuse "$what was closed, but the label \`${tracker_kept_labels[0]}\` could not be removed"
+  fi
+  [ "$tracker_state_after" = CLOSED ] || refuse "$what did not read back as closed"
 }
 
 # close_run_reports <ticket>: the ticket is closed. Every `run-report` issue its `Origin` lists cite
@@ -690,12 +688,12 @@ origin_urls() {
 # read counts as open. A report that cannot be read, or that is not labelled `run-report`, is left
 # alone. A report that cannot be closed blocks, naming it.
 close_run_reports() {
-  local ticket=$1 info report rinfo repo n sources src sinfo state rlabel comment
-  local reports citing open_targets closed_text open_text label
+  local ticket=$1 info report rinfo sources src sstate state rlabel comment rc
+  local reports citing open_targets closed_text open_text
   if ! info=$(gh issue view "$ticket" --json body,comments 2> /dev/null); then
     refuse "$ticket was closed, but its Origin lists could not be read, so its run reports were not closed"
   fi
-  reports=$(printf '%s' "$info" | origin_urls | sort -u)
+  reports=$(printf '%s' "$info" | tracker_origin_urls | sort -u)
   for report in $reports; do
     [ "$report" != "$ticket" ] || continue
     if ! rinfo=$(gh issue view "$report" --json state,labels,body,comments 2> /dev/null); then
@@ -714,28 +712,17 @@ close_run_reports() {
     rlabel=$(printf '%s' "$rinfo" | jq -r '.labels[]?.name // empty')
 
     citing=("$ticket") open_targets=()
-    repo=$(issue_repo "$report")
-    n=$(issue_number "$report")
-    if sources=$(gh api "repos/$repo/issues/$n/timeline" --paginate \
-      --jq '.[] | select(.event == "cross-referenced") | .source.issue | select(. != null and .pull_request == null) | .html_url' 2> /dev/null); then
-      while IFS= read -r src; do
-        [ -n "$src" ] || continue
-        [ "$src" != "$ticket" ] && [ "$src" != "$report" ] || continue
-        issue_url "$src" || continue
-        if ! sinfo=$(gh issue view "$src" --json state,body,comments 2> /dev/null); then
-          open_targets+=("$src (could not be read)")
-          continue
-        fi
-        printf '%s' "$sinfo" | origin_urls | grep -qxF "$report" || continue
-        if [ "$(printf '%s' "$sinfo" | jq -r '.state // empty')" = CLOSED ]; then
-          citing+=("$src")
-        else
-          open_targets+=("$src")
-        fi
-      done < <(printf '%s\n' "$sources" | sort -u)
-    else
-      open_targets+=("its cross-references (could not be read)")
-    fi
+    rc=0
+    sources=$(tracker_citers "$report" 2> /dev/null) || rc=$?
+    [ "$rc" != 2 ] || open_targets+=("its cross-references (could not be read)")
+    while IFS=$'\t' read -r sstate src _; do
+      [ -n "$src" ] && [ "$src" != "$ticket" ] || continue
+      case $sstate in
+        CLOSED) citing+=("$src") ;;
+        UNREADABLE) open_targets+=("$src (could not be read)") ;;
+        *) open_targets+=("$src") ;;
+      esac
+    done <<< "$sources"
 
     if [ "${#open_targets[@]}" -gt 0 ]; then
       open_text=$(printf '%s, ' "${open_targets[@]}")
@@ -752,18 +739,8 @@ close_run_reports() {
 
     closed_text=$(printf '%s, ' "${citing[@]}")
     comment="**spoolway:** corrected by ${closed_text%, }, merged in ${merged_text:-no pull request of this repository}."
-    gh issue comment "$report" --body "$comment" > /dev/null \
-      || refuse "could not comment on the run report $report; it was not closed"
-    gh issue close "$report" --reason completed > /dev/null \
-      || refuse "could not close the run report $report, cited by $ticket"
-    for label in "${close_labels[@]}"; do
-      printf '%s\n' "$rlabel" | grep -qxF "$label" || continue
-      gh issue edit "$report" --remove-label "$label" > /dev/null \
-        || refuse "the run report $report was closed, but the label \`$label\` could not be removed"
-    done
-    if [ "$(gh issue view "$report" --json state --jq '.state // empty' 2> /dev/null || true)" != CLOSED ]; then
-      refuse "the run report $report did not read back as closed"
-    fi
+    close_issue "$report" "$comment" "$rlabel" "the run report $report" \
+      "could not close the run report $report, cited by $ticket"
     echo "merge: closed run report $report: $comment"
   done
 }
@@ -798,18 +775,7 @@ for file in "${chain_files[@]}"; do
   fi
 
   comment="**spoolway:** merged in ${merged_text:-no pull request of this repository}."
-  gh issue comment "$ticket" --body "$comment" > /dev/null \
-    || refuse "could not comment on $ticket; nothing was closed"
-  gh issue close "$ticket" --reason completed > /dev/null \
-    || refuse "could not close $ticket"
-  for label in "${close_labels[@]}"; do
-    printf '%s\n' "$issue_labels" | grep -qxF "$label" || continue
-    gh issue edit "$ticket" --remove-label "$label" > /dev/null \
-      || refuse "$ticket was closed, but the label \`$label\` could not be removed"
-  done
-  if [ "$(gh issue view "$ticket" --json state --jq '.state // empty' 2> /dev/null || true)" != CLOSED ]; then
-    refuse "$ticket did not read back as closed"
-  fi
+  close_issue "$ticket" "$comment" "$issue_labels" "$ticket" "could not close $ticket"
   echo "merge: closed $ticket: $comment"
   close_run_reports "$ticket"
 done
