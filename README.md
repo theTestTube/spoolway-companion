@@ -126,6 +126,7 @@ each, the three-tier rule behind them and how `companion.env` is read are in
 | `MATERIALIZING_REPO` | `/spoolway-companion:setup` only | the repository of Materializing's specs; the prompts read it from `docs/agents/projects.md`, where setup writes it too |
 | `MATERIALIZING_GATES` | `materializing-gates.sh` | the gate command, as words, that the `gates` step runs on what `document` wrote (for example `scripts/gates/run.sh lint links`); unset means no gate command runs |
 | `MATERIALIZING_ALLOWED` | `materializing-gates.sh` | the paths the Materializing pull request may change, space-separated (default `CONTEXT.md`); a directory is its path with a trailing slash, and `PAGES_DIR` and `PAGES_LOG` are added |
+| `DEVELOPING_PIPELINE` | `materializing-drafts.sh` | the consumer's name for its Developing pipeline (a consumer that takes the `developing-pi` variant sets `developing-pi`); unset means `developing` |
 
 `COMPANION_ENV_FILE` names another file than `.spoolway/companion.env`.
 

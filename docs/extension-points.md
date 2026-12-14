@@ -66,6 +66,7 @@ is not denied writes while the install is ahead. Any other value, or none, denie
 | `PIN_DRIFT_PROTECTED` | `hooks/pin-drift` | the path under which `Write` and `Edit` are denied while the installed plugin does not match `.spoolway/plugin.lock` (it ships other types than the lock holds, or, with no readable `types.manifest`, it is another commit) | no denial; the drift warning still shows |
 | `RUN_REPORT_REPO` | `run-report.sh`, the Feeding-back intake (through `run-report.sh repo`) | the report repository, named `[HOST/]OWNER/REPO` as `gh --repo` takes it (a name, not a path or a URL), that run reports are filed in and read from | the run repository, as `gh` reads it from the checkout (`SPOOLWAY_REPO` when set); the step fails when `gh` cannot tell |
 | `FINDINGS_REPO` | `findings.sh` | the repository, named `[HOST/]OWNER/REPO` as above, that holds the open "Weekly digest" issue | the run repository, as above; the step refuses when `gh` cannot tell |
+| `DEVELOPING_PIPELINE` | `materializing-drafts.sh` | the consumer's name for the Developing pipeline it takes in `.spoolway/types.subset`; a draft whose `pipeline:` is another name is refused | `developing` |
 
 The `PAGES_*` keys other than `PAGES_DIR` matter only once `PAGES_DIR` is set.
 
@@ -144,8 +145,9 @@ The five `materializing-*` scripts ship with the Materializing pipeline in
 `claude-plugin/spoolway/types/scripts/spoolway/`, so a consumer that takes the pipeline through
 `/spoolway-companion:spoolway-types` has them without writing any. Each exchanges files with a
 lane through the task's scratch space; the formats below are what the shipped prompts write and
-read. `materializing-gates.sh` is the one that reads the consumer: `MATERIALIZING_GATES` and
-`MATERIALIZING_ALLOWED` in `.spoolway/companion.env` ([README](../README.md)).
+read. `materializing-gates.sh` reads the consumer's `MATERIALIZING_GATES` and
+`MATERIALIZING_ALLOWED`, and `materializing-drafts.sh` its `DEVELOPING_PIPELINE`, all in
+`.spoolway/companion.env` ([README](../README.md)).
 
 | Script | Step | Reads | Writes | Fails to |
 |---|---|---|---|---|
@@ -184,7 +186,8 @@ read. `materializing-gates.sh` is the one that reads the consumer: `MATERIALIZIN
   and `drafts/<task id>.md` holds one Developing task document per `draft: <task id>` line.
   `draft: none` is for a ticket another project dispatches. Worth checking, as a minimum: each
   ticket once and never the spec itself; a draft for every ticket of this project; each draft
-  bound by `ticket:` to its ticket's full URL, on `pipeline: developing`, with `base:`, a
+  bound by `ticket:` to its ticket's full URL, on the consumer's developing pipeline
+  (`DEVELOPING_PIPELINE` in `.spoolway/companion.env`, default `developing`), with `base:`, a
   Conventional Commits title, no `close_on_merge` and no closing keyword; its title and `repos`
   matching the ticket's line in the grill's `breakdown.md`; and `spoolway task contract --from
   <dir>` accepting the set. The shipped script also refuses contradictory acceptance criteria. A
