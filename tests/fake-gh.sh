@@ -42,7 +42,7 @@ while [ $# -gt 0 ]; do
     --json) fields=$2; shift 2 ;;
     --jq) filter=$2; shift 2 ;;
     --method) method=$2; shift 2 ;;
-    --repo) repo=$2; shift 2 ;;
+    --repo | -R) repo=$2; shift 2 ;;
     --state) want=$2; shift 2 ;;
     --head) head=$2; shift 2 ;;
     --label) label=$2; shift 2 ;;

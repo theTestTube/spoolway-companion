@@ -44,25 +44,31 @@ its first frontier tickets. Everything below narrows the skill to this pipeline.
   no pull request is opened by this pipeline, so nothing merges, and the idea issue stays open.
   Never add `spoolway:task` or any closing keyword to the map, a ticket or a comment.
 
-**The map's body is written only through one gated call.** Read the idea issue byte for byte with
-`--json body | jq -j .body`, never `--jq .body`, which adds a newline per read, so a body grows an
-empty line per edit. `-R <owner/repo>` needs no git checkout: it runs from `$SPOOLWAY_SCRATCH`.
-Chart into `map.after.md`, emptied right after that read so the body an earlier attempt left
-behind never reaches the write; look at `diff -u` of the two files; then write with every step
-chained: a read that fails leaves the write unrun, and a map that does not read back exactly as
-written fails the call.
+**The map's body is written only through a gated call.** `scripts/spoolway/issue-body.sh` reads a
+body byte for byte (never with `--jq .body`, which adds a newline per read, so a body grows an empty
+line per edit) and takes the repository, so the issue need not be this checkout's. Run it from the
+worktree. Chart into `map.after.md`, emptied right after the first read so the body an earlier
+attempt left behind never reaches the write; look at `diff -u` of the two files. The map does not
+exist yet, so the create is gated by hand, every step chained: a read that fails or an idea issue
+that changed leaves the create unrun, and a map that does not read back exactly as written fails the
+call.
 
-    set -o pipefail
-    gh issue view <idea> -R <owner/repo> --json body | jq -j .body > "$SPOOLWAY_SCRATCH/idea.before.md" \
+    scripts/spoolway/issue-body.sh read <idea> <owner/repo> "$SPOOLWAY_SCRATCH/idea.before.md" \
       && : > "$SPOOLWAY_SCRATCH/map.after.md"
     # chart into map.after.md only, then look at diff -u of the two
-    gh issue view <idea> -R <owner/repo> --json body | jq -j .body | cmp -s - "$SPOOLWAY_SCRATCH/idea.before.md" \
+    scripts/spoolway/issue-body.sh read <idea> <owner/repo> "$SPOOLWAY_SCRATCH/idea.now.md" \
+      && cmp "$SPOOLWAY_SCRATCH/idea.now.md" "$SPOOLWAY_SCRATCH/idea.before.md" \
       && url=$(gh issue create -R <owner/repo> --title "<the map's title>" --label wayfinder:map --body-file "$SPOOLWAY_SCRATCH/map.after.md") \
-      && gh issue view "$url" -R <owner/repo> --json body | jq -j .body | cmp - "$SPOOLWAY_SCRATCH/map.after.md"
+      && scripts/spoolway/issue-body.sh read "$url" <owner/repo> "$SPOOLWAY_SCRATCH/map.back.md" \
+      && cmp "$SPOOLWAY_SCRATCH/map.back.md" "$SPOOLWAY_SCRATCH/map.after.md"
 
-Once the map exists, a change to its body is the same call with the map in place of the idea issue
-and `gh issue edit <map> -R <owner/repo> --body-file "$SPOOLWAY_SCRATCH/map.after.md"` in place of
-the create.
+Once the map exists, a change to its body is a read, an edit of the copy and a `write`, which edits
+only when the body still reads as the copy taken and fails unless it reads back as written:
+
+    scripts/spoolway/issue-body.sh read <map> <owner/repo> "$SPOOLWAY_SCRATCH/map.before.md" \
+      && cp "$SPOOLWAY_SCRATCH/map.before.md" "$SPOOLWAY_SCRATCH/map.after.md"
+    # edit map.after.md only, then look at diff -u of the two
+    scripts/spoolway/issue-body.sh write <map> <owner/repo> "$SPOOLWAY_SCRATCH/map.before.md" "$SPOOLWAY_SCRATCH/map.after.md"
 
 - **Research is chart's own work: the research tickets this chart opens on its frontier are
   resolved here, by at most 4 subagents at once.** The skill fires one per `research` ticket:

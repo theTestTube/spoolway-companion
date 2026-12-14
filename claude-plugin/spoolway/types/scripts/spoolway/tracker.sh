@@ -41,6 +41,39 @@ tracker_pr_state() {
   tracker_merge_commit=$(printf '%s' "$out" | jq -r '.mergeCommit.oid // empty' 2> /dev/null || true)
 }
 
+# tracker_read_body <issue> <repo> <file>: the issue's body byte for byte as GitHub stores it, into
+# <file>. With an empty <repo>, the repository is `gh`'s to find. `gh issue view --jq .body` would
+# add a newline, so the JSON is decoded with `jq -j`, which prints the string and nothing else.
+# Fails, leaving <file> as it was, when the issue cannot be read.
+tracker_read_body() {
+  local out
+  # Held before it is decoded: without pipefail, a `gh` that failed would pass for an empty body.
+  out=$(gh issue view "$1" ${2:+-R "$2"} --json body < /dev/null) || return 1
+  printf '%s' "$out" | jq -j .body > "$3"
+}
+
+# tracker_write_body <issue> <repo> <before> <after> [<read back>]: replaces the body with the file
+# <after> only when the body read in this call still equals the file <before>, then reads it back,
+# into <read back> when named. Returns 0 when it reads back equal to <after>; 1 when it could not
+# be read and 2 when it differs from <before>, nothing written in either case; 3 when the edit was
+# refused; 4 when it could not be read back or differs from <after>.
+tracker_write_body() {
+  local now back rc=0
+  now=$(mktemp)
+  back=${5:-$now}
+  if ! tracker_read_body "$1" "$2" "$now"; then
+    rc=1
+  elif ! cmp -s "$now" "$3"; then
+    rc=2
+  elif ! gh issue edit "$1" ${2:+-R "$2"} --body-file "$4" < /dev/null > /dev/null; then
+    rc=3
+  elif ! tracker_read_body "$1" "$2" "$back" || ! cmp -s "$back" "$4"; then
+    rc=4
+  fi
+  rm -f "$now"
+  return "$rc"
+}
+
 # The queue-state labels an issue loses when the scripts close it. `run-report` stays. Keep this
 # list equal to the closing workflow's (claude-plugin/templates/github/workflows/spoolway-issues.yml);
 # tests/spoolway-merge.test.sh fails when the two differ.

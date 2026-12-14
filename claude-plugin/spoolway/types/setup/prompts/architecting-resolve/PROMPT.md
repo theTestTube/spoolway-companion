@@ -58,21 +58,17 @@ the frontier tickets its answer opens. Everything below narrows the skill to thi
   a comment on the ticket, close the ticket, and append a context pointer to the map's Decisions-so-far. Those are the only writes
   on the tracker besides the new tickets below.
 
-**The map's body is written only through one gated call.** Read it byte for byte with
-`--json body | jq -j .body`, never `--jq .body`, which adds a newline per read, so the body grows
-an empty line per edit. `-R <owner/repo>` needs no git checkout: it runs from `$SPOOLWAY_SCRATCH`.
-Build `map.after.md` from `map.before.md`, the copy just read, so the file an earlier attempt left
-behind never reaches the write; look at `diff -u` of the two; then write with every step chained:
-a read that fails leaves the write unrun, and a body that does not read back exactly as written
-fails the call.
+**The map's body is written only through a gated call.** `scripts/spoolway/issue-body.sh` reads a
+body byte for byte (never with `--jq .body`, which adds a newline per read, so the body grows an
+empty line per edit) and takes the repository, so the issue need not be this checkout's. Run it from
+the worktree. Build `map.after.md` from `map.before.md`, the copy just read, so the file an earlier
+attempt left behind never reaches the write; look at `diff -u` of the two; then `write`, which edits
+only when the body still reads as `map.before.md` and fails unless it reads back as `map.after.md`.
 
-    set -o pipefail
-    gh issue view <map> -R <owner/repo> --json body | jq -j .body > "$SPOOLWAY_SCRATCH/map.before.md" \
+    scripts/spoolway/issue-body.sh read <map> <owner/repo> "$SPOOLWAY_SCRATCH/map.before.md" \
       && cp "$SPOOLWAY_SCRATCH/map.before.md" "$SPOOLWAY_SCRATCH/map.after.md"
     # edit map.after.md only, then look at diff -u of the two
-    gh issue view <map> -R <owner/repo> --json body | jq -j .body | cmp -s - "$SPOOLWAY_SCRATCH/map.before.md" \
-      && gh issue edit <map> -R <owner/repo> --body-file "$SPOOLWAY_SCRATCH/map.after.md" \
-      && gh issue view <map> -R <owner/repo> --json body | jq -j .body | cmp - "$SPOOLWAY_SCRATCH/map.after.md"
+    scripts/spoolway/issue-body.sh write <map> <owner/repo> "$SPOOLWAY_SCRATCH/map.before.md" "$SPOOLWAY_SCRATCH/map.after.md"
 
 - Graduate the fog the answer made specifiable into new tickets (create, then wire the blocking
   edges from the new ticket's side only: a new ticket is blocked by existing ones, never the
