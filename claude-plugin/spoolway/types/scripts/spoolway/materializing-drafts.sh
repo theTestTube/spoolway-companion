@@ -20,9 +20,10 @@
 #     another project, whose queue is not this one: a person drafts that task there. This
 #     project's repository is `MATERIALIZING_REPO` in `.spoolway/companion.env`, else the run's
 #     own repository as `gh` reads it;
-#   - each draft is bound to its ticket by `ticket:` (the full URL), runs on `developing`, sets
-#     `base:`, has a Conventional Commits title, carries no `close_on_merge` (that key is for a
-#     spec, and a ticket closes when its pull request merges) and no closing keyword in its body;
+#   - each draft is bound to its ticket by `ticket:` (the full URL), runs on the consumer's
+#     `DEVELOPING_PIPELINE` (default `developing`), sets `base:`, has a Conventional Commits
+#     title, carries no `close_on_merge` (that key is for a spec, and a ticket closes when its
+#     pull request merges) and no closing keyword in its body;
 #   - each draft carries a title and repositories the owner approved: its title is the title of
 #     one ticket of the grill's `breakdown.md`, and no other draft carries it, and its `repos` is
 #     that ticket's `- repos:` line, as a set. A draft with no `repos` changes this repository
@@ -59,6 +60,11 @@ if [ -z "$PROJECT_REPO" ]; then
   PROJECT_REPO=$(cd "${SPOOLWAY_REPO:-$root}" && gh repo view --json nameWithOwner --jq .nameWithOwner 2> /dev/null) || PROJECT_REPO=
 fi
 [ -n "$PROJECT_REPO" ] || { echo "ENVIRONMENT: drafts: MATERIALIZING_REPO is unset and gh cannot tell this run's repository" >&2; exit 1; }
+
+# The consumer's own name for the Developing pipeline this project runs. A consumer that takes
+# the `developing-pi` variant of `developing.yml` sets `DEVELOPING_PIPELINE=developing-pi` in
+# `.spoolway/companion.env`, so the drafts it cuts pass its own `spoolway task contract`.
+DEVELOPING_PIPELINE=$(companion_env DEVELOPING_PIPELINE developing)
 
 # How this repository is named in a `repos` list, for a draft that carries none. The repository's
 # own name by default (`acme/shop` is `shop`); set it to the entry your `repos` lists use.
@@ -281,7 +287,7 @@ while IFS= read -r line || [ -n "$line" ]; do
   if [ ! -f "$doc" ]; then problem "$url names the draft \`$draft\`, and there is no $doc"; continue; fi
   [ "$(frontmatter_value "$doc" id)" = "$draft" ] || problem "$draft.md: \`id:\` is \"$(frontmatter_value "$doc" id)\", not the file's name"
   [ "$(lower "$(frontmatter_value "$doc" ticket)")" = "$(lower "$url")" ] || problem "$draft.md: \`ticket:\` is \"$(frontmatter_value "$doc" ticket)\", not $url"
-  [ "$(frontmatter_value "$doc" pipeline)" = developing ] || problem "$draft.md: \`pipeline:\` is \"$(frontmatter_value "$doc" pipeline)\", not developing"
+  [ "$(frontmatter_value "$doc" pipeline)" = "$DEVELOPING_PIPELINE" ] || problem "$draft.md: \`pipeline:\` is \"$(frontmatter_value "$doc" pipeline)\", not $DEVELOPING_PIPELINE"
   [ -n "$(frontmatter_value "$doc" base)" ] || problem "$draft.md: sets no \`base:\`"
   if frontmatter_has_key "$doc" close_on_merge; then problem "$draft.md: carries \`close_on_merge\`, which is for a task bound to a spec; a ticket closes when its pull request merges"; fi
   if ! why=$(conventional_title "$(frontmatter_value "$doc" title)"); then problem "$draft.md: the title is $why"; fi
