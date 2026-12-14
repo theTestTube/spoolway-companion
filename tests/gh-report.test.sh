@@ -29,12 +29,16 @@ chmod +x "$work/gh"
 mkdir -p "$work/fix"
 # today 2026-11-17: a open since long before the window; b closed inside it; c reopened shape (closed).
 cat > "$work/fix/o__a.json" <<'J'
-[{"number":1,"state":"OPEN","createdAt":"2026-01-05T10:00:00Z","closedAt":null},
- {"number":2,"state":"CLOSED","createdAt":"2026-01-06T10:00:00Z","closedAt":"2026-11-10T09:00:00Z"},
- {"number":3,"state":"OPEN","createdAt":"2026-11-16T23:00:00Z","closedAt":null}]
+[{"number":1,"state":"OPEN","createdAt":"2026-01-05T10:00:00Z","closedAt":null,"labels":[{"name":"bug"}]},
+ {"number":2,"state":"CLOSED","createdAt":"2026-01-06T10:00:00Z","closedAt":"2026-11-10T09:00:00Z","labels":[{"name":"Bug"},{"name":"enhancement"}]},
+ {"number":3,"state":"OPEN","createdAt":"2026-11-16T23:00:00Z","closedAt":null,"labels":[{"name":"needs-triage"}]}]
 J
 echo '[]' > "$work/fix/o__empty.json"
 for n in a empty; do echo '{"createdAt":"2020-01-01T00:00:00Z"}' > "$work/fix/o__$n.view"; done
+cat > "$work/fix/o__b.json" <<'J'
+[{"number":1,"state":"OPEN","createdAt":"2026-11-12T10:00:00Z","closedAt":null,"labels":[{"name":"bug"}]}]
+J
+echo '{"createdAt":"2020-01-01T00:00:00Z"}' > "$work/fix/o__b.view"
 echo '[]' > "$work/fix/o__new.json"
 echo '{"createdAt":"2026-11-10T08:00:00Z"}' > "$work/fix/o__new.view"
 export GH_REPORT_GH="$work/gh" FIX="$work/fix"
@@ -43,7 +47,7 @@ run() { node "$script" --today 2026-11-17 --out "$work/r.html" "$@"; }
 out=$(run o/a o/empty 2>&1); st=$?
 run --out "$work/n.html" o/a o/new > /dev/null 2>&1
 check "writes the page" "[ $st -eq 0 ] && [ -s $work/r.html ]"
-check "four charts and four tables" "[ \$(grep -c '<section class=\"card\"' $work/r.html) -eq 4 ] && [ \$(grep -c '<table>' $work/r.html) -eq 4 ]"
+check "four charts, four tables and the label card" "[ \$(grep -c '<section class=\"card\"' $work/r.html) -eq 5 ] && [ \$(grep -c '<table>' $work/r.html) -eq 5 ] && grep -q 'id=\"labels\"' $work/r.html"
 check "open today matches the open issues" "grep -qx 'open today o/a: 2' <<<\"\$out\""
 check "empty repository still has a series" "grep -q 'open today o/empty: 0' <<<\"\$out\" && grep -q 'class=\"line s2\"' $work/r.html"
 check "issue created before the window counts as open" "grep -q 'o/a · 17/11: 2 open' $work/r.html"
@@ -51,6 +55,18 @@ check "closed issue stops counting after its close day" "grep -q 'o/a · 09/11: 
 check "days before creation have no dot and a blank cell" "! grep -q 'o/new · 09/11' $work/n.html && grep -q 'o/new · 10/11: 0 open' $work/n.html && grep -q '<tr><td>09/11</td><td>2</td><td></td>' $work/n.html"
 check "days from creation on are drawn at zero" "grep -q 'o/new · 17/11: 0 created' $work/n.html"
 check "no Other series" "! grep -qi 'other' $work/r.html"
+
+check "default labels: open today summed across repos" "grep -qx 'open today bug (all repos): 1' <<<\"\$out\" && grep -qx 'open today enhancement (all repos): 0' <<<\"\$out\""
+check "label charts: one figure per default label" "[ \$(grep -c '<figure class=\"mini\"' $work/r.html) -eq 10 ]"
+check "label matches ignoring case and stops on its close day" "grep -q 'enhancement · 09/11: 1 open' $work/r.html && grep -q 'enhancement · 10/11: 0 open' $work/r.html"
+check "label with no matching issue is drawn at zero" "grep -q 'run-report · 17/11: 0 open' $work/r.html"
+out=$(run --out "$work/b.html" o/a o/b 2>&1); st=$?
+check "label counts add up across repositories" "[ $st -eq 0 ] && grep -qx 'open today bug (all repos): 2' <<<\"\$out\" && grep -q 'bug · 17/11: 2 open' $work/b.html"
+out=$(run --out "$work/l.html" --traverse-labels 'bug, Bug ,spoolway:unknown' o/a 2>&1); st=$?
+check "custom labels replace the default list, duplicates ignored" "[ $st -eq 0 ] && [ \$(grep -c '<figure class=\"mini\"' $work/l.html) -eq 2 ] && grep -qx 'open today bug (all repos): 1' <<<\"\$out\" && grep -qx 'open today spoolway:unknown (all repos): 0' <<<\"\$out\""
+out=$(run --out "$work/nolabel.html" --traverse-labels '' o/a 2>&1); st=$?
+check "empty label list leaves the label section out" "[ $st -eq 0 ] && [ \$(grep -c '<section class=\"card\"' $work/nolabel.html) -eq 4 ] && ! grep -q 'id=\"labels\"' $work/nolabel.html && ! grep -q '(all repos)' <<<\"\$out\""
+run --traverse-labels > /dev/null 2>&1; check "--traverse-labels needs a value" "[ $? -eq 2 ]"
 
 out=$(run --owner o a empty 2>&1); st=$?
 check "bare names take --owner" "[ $st -eq 0 ] && grep -qx 'open today o/a: 2' <<<\"\$out\" && grep -qx 'open today o/empty: 0' <<<\"\$out\""
