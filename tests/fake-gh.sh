@@ -106,6 +106,12 @@ project() {
 
 read_or() { if [ -f "$1" ]; then cat "$1"; else printf '%s' "$2"; fi; }
 
+# keep_comment <text>: a posted comment is on the issue the next time it is viewed, byte for byte.
+keep_comment() {
+  [ -f "$k.issue" ] || return 0
+  jq --arg b "$1" '.comments += [{body: $b}]' "$k.issue" > "$k.issue.tmp" && mv "$k.issue.tmp" "$k.issue"
+}
+
 # The issue a call names: a URL, or a number with `--repo`.
 issue=${pos[2]:-}
 case "$issue" in '' | *[!0-9]*) ;; *) issue=https://github.com/$repo/issues/$issue ;; esac
@@ -171,9 +177,13 @@ case "${pos[0]:-} ${pos[1]:-}" in
     fixture issue-comment
     if [ -n "$bodyfile" ]; then
       { cat "$bodyfile"; echo '<<end>>'; } >> "$k.comments"
+      # The sentinel keeps the file's trailing newlines, which `$(...)` alone would drop.
+      text=$(cat "$bodyfile"; echo .)
+      keep_comment "${text%.}"
       [ -z "${FAKE_GH_BODIES:-}" ] || cp "$bodyfile" "$FAKE_GH_BODIES/$(ls "$FAKE_GH_BODIES" | wc -l).md"
     else
       printf '%s\n' "$body" >> "$k.comments"
+      keep_comment "$body"
     fi
     printf '%s#%s\n' "$issue" "$(captured issue-comment | sed 's/.*#//')" ;;
   "issue create")
@@ -194,7 +204,7 @@ case "${pos[0]:-} ${pos[1]:-}" in
       jq --arg r "$(printf '%s' "${reason:-completed}" | tr 'a-z ' 'A-Z_')" '.state = "CLOSED" | .stateReason = $r' \
         "$k.issue" > "$k.issue.tmp" && mv "$k.issue.tmp" "$k.issue"
     fi
-    [ -z "$comment" ] || printf '%s\n' "$comment" >> "$k.comments"
+    [ -z "$comment" ] || { printf '%s\n' "$comment" >> "$k.comments"; keep_comment "$comment"; }
     replay issue-close ;;
   "issue edit")
     route="issue edit"
