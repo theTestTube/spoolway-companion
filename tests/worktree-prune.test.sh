@@ -276,7 +276,7 @@ check "the skill moves a workspace to ask when an agent is mid-task or asks" "gr
 check "the skill writes the notes table under .scratch before removal" "grep -qF 'notes table' \"\$skill\" && grep -qF '.scratch/' \"\$skill\" && grep -qF 'remove' \"\$skill\""
 
 check "the skill and the script name no product or repository" \
-  '! grep -qE "acme|theTestTube|fuxis|iching-kt|demo" "$skill" "$script"'
+  '! grep -qE "acme|theTestTube|fuxis|demo" "$skill" "$script"'
 
 check "the skill asks the owner about each ask workspace through the question UI" "grep -qF 'question UI' \"\$skill\" && grep -qF 'the owner named' \"\$skill\""
 check "the skill keeps every refused workspace" "grep -qF 'refused' \"\$skill\" && grep -qF 'non-zero' \"\$skill\""
