@@ -32,9 +32,10 @@ boxes() {
     sub(/^[ \t]*[-*] \[[ xX]\] /, "", l); printf "%d\t%s\t%s\n", n, s, l }' "$1"
 }
 
-# read_body <issue> <file>: the body byte for byte as GitHub stores it. `--jq .body` would add a
-# newline, so the JSON is decoded with `jq -j`, which prints the string and nothing else.
-read_body() { gh issue view "$1" --json body | jq -j .body > "$2"; }
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+[ -f "$here/tracker.sh" ] || { echo "ENVIRONMENT: scripts/spoolway/tracker.sh is missing beside dod.sh. Add \`scripts/spoolway/tracker.sh\` to .spoolway/types.subset when the repository has one, run \`/spoolway-companion:spoolway-types\` and commit what it writes" >&2; exit 1; }
+# shellcheck source=tracker.sh
+. "$here/tracker.sh"
 
 mode=${1:-}
 [ $# -gt 0 ] && shift
@@ -42,7 +43,7 @@ case "$mode" in
   criteria)
     [ $# -eq 1 ] || die "usage: dod.sh criteria <issue>"
     tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
-    read_body "$1" "$tmp"
+    tracker_read_body "$1" "" "$tmp"
     boxes "$tmp"
     ;;
 
@@ -65,7 +66,7 @@ case "$mode" in
     [ $# -eq 4 ] && [ -f "$2" ] || die "usage: dod.sh apply <issue> <results.json> <task> <run>"
     issue=$1 results=$2 task=$3 run=$4
     tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-    read_body "$issue" "$tmp/before"
+    tracker_read_body "$issue" "" "$tmp/before"
     mapfile -t met < <(jq -r '.[] | select(.verdict == "met") | .n' "$results")
     # Expected body: the before body with exactly the met boxes ticked.
     awk -v list="${met[*]:-}" '
@@ -76,12 +77,18 @@ case "$mode" in
     # awk ends every line with a newline; a body GitHub stores without one keeps it that way.
     [ -z "$(tail -c1 "$tmp/before")" ] || truncate -s -1 "$tmp/after"
     if ! cmp -s "$tmp/before" "$tmp/after"; then
-      gh issue edit "$issue" --body-file "$tmp/after" > /dev/null
-      read_body "$issue" "$tmp/readback"
-      if ! cmp -s "$tmp/after" "$tmp/readback"; then
-        diff "$tmp/after" "$tmp/readback" >&2 || true
-        die "the issue body read back differs from what was written beyond the ticked boxes; nothing else was changed by this script"
-      fi
+      status=0
+      tracker_write_body "$issue" "" "$tmp/before" "$tmp/after" "$tmp/readback" || status=$?
+      case $status in
+        0) ;;
+        1) die "the issue body could not be read again; nothing was written" ;;
+        2) die "the issue body changed while its boxes were being ticked; nothing was written" ;;
+        3) die "the edit of the issue body was refused" ;;
+        *)
+          diff "$tmp/after" "$tmp/readback" >&2 || true
+          die "the issue body read back differs from what was written beyond the ticked boxes; nothing else was changed by this script"
+          ;;
+      esac
     fi
     # The evidence: one new comment, verbatim.
     jq -r --arg title "## Definition of done — $task · $run" '
@@ -93,7 +100,7 @@ case "$mode" in
         (if (.answer // "") != "" then "\nanswer: \(.answer)\n" else "" end)
       ) | join("\n"))' "$results" > "$tmp/comment"
     gh issue comment "$issue" --body-file "$tmp/comment" > /dev/null
-    read_body "$issue" "$tmp/final"
+    tracker_read_body "$issue" "" "$tmp/final"
     unticked=$(boxes "$tmp/final" | awk -F'\t' '$2 == "[ ]" { print "  " $1 ". " $3 }')
     if [ -n "$unticked" ]; then
       printf 'dod: criteria still unticked:\n%s\n' "$unticked" >&2
