@@ -61,7 +61,7 @@ make_task() {
   { printf -- '---\nid: t1\nstage: %s\npipeline: developing\nrun: r1\nticket: https://github.com/example/project/issues/5\nbranch: task/t1\n' "$1"
     [ $# -gt 1 ] && shift && printf '%s\n' "$@"
     printf -- '---\n\n## Status Log\n- a line\n'; } > "$task"
-  rm -rf "$scratch" "$BODY_OUT"; : > "$CALLS"
+  rm -rf "$scratch" "$BODY_OUT" "$work/home/commands"; : > "$CALLS"
 }
 run() {
   local script=$1; shift
@@ -98,6 +98,29 @@ make_task signals "arrivals:" "  implement: 3" "  blocked: 1"
 run run-report.sh signals "${thresholds[@]}"
 check "signals: a block still files when the later laps repaired the earlier findings" \
   '[ $rc -eq 0 ] && [ -s "$scratch/run-report.r1.md" ] && grep -q "task touched" "$scratch/run-report.r1.md"' "rc=$rc $(cat "$work/err")"
+
+# Some frontmatter records only the moves out of `blocked` and never a move into it or an
+# `arrivals.blocked`, and the ledger row says the run never blocked. A move out of `blocked` is a
+# resumed block, so two of them are two blocks and the signal files.
+make_task signals "steps:" "  blocked->ci: 1" "  blocked->merge: 1"
+run run-report.sh signals "${thresholds[@]}"
+check "signals: two moves out of blocked count without any move into it" \
+  '[ $rc -eq 0 ] && [ -s "$scratch/run-report.r1.md" ] && grep -qF "| task touched \`blocked\` | 2 |" "$scratch/run-report.r1.md"' "rc=$rc $(cat "$work/err")"
+
+# An `ENVIRONMENT:` line is an environment failure wherever a command step wrote it, not only in
+# `checks.log`, and only for this task.
+make_task signals
+mkdir -p "$work/home/commands"
+printf 'ENVIRONMENT: merge: gh is not on PATH\n' > "$work/home/commands/t1 · merge.log"
+run run-report.sh signals "${thresholds[@]}"
+check "signals: an ENVIRONMENT line in a non-checks command log counts" \
+  '[ $rc -eq 0 ] && [ -s "$scratch/run-report.r1.md" ] && grep -q "ENVIRONMENT:" "$scratch/run-report.r1.md"' "rc=$rc $(cat "$work/err")"
+make_task signals
+mkdir -p "$work/home/commands"
+printf 'ENVIRONMENT: another task\n' > "$work/home/commands/other · checks.log"
+run run-report.sh signals "${thresholds[@]}"
+check "signals: another task's command log does not count" \
+  '[ $rc -eq 0 ] && grep -q "no signal crossed" "$work/out" && ! ls "$scratch"/run-report.r1.md 2>/dev/null' "rc=$rc $(cat "$work/err")"
 
 # Spend above the median is quiet too for a repaired-lap run: the extra laps inflate it. Five
 # earlier runs of version 1 cost 1 each; this run cost 10.

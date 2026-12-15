@@ -95,6 +95,27 @@ moves_into() {
   ' "$1"
 }
 
+# moves_out_of <file> <step>: how many times the task moved out of <step>, the larger of the sums
+# over the `steps:` and the `rounds:` maps' `<step>->*` keys; 0 when there are none. A move out of
+# `blocked` is a resumed block: some frontmatter records the moves out alone and never the move
+# into `blocked`, so a count that reads only `->blocked` misses every one of them.
+moves_out_of() {
+  awk -v from="$2->" '
+    NR == 1 { if ($0 !~ /^---[ \t\r]*$/) exit; next }
+    /^---[ \t\r]*$/ { exit }
+    /^[^ \t]/ { map = (index($0, "steps:") == 1) ? "steps" : (index($0, "rounds:") == 1) ? "rounds" : ""; next }
+    map != "" {
+      line = $0; gsub(/[ \t"\047]/, "", line)
+      if (index(line, from) == 1) {
+        value = substr(line, length(from) + 1)
+        sub(/^[^:]*:/, "", value)
+        total[map] += value
+      }
+    }
+    END { print (total["steps"] > total["rounds"] ? total["steps"] : total["rounds"]) + 0 }
+  ' "$1"
+}
+
 # at_least <value> <threshold>, above <value> <threshold>: numeric comparisons, decimals allowed.
 at_least() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a + 0 >= b + 0) }'; }
 above() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a + 0 > b + 0) }'; }
@@ -166,12 +187,15 @@ signals() {
     mine=$(jq -c --arg run "$run" '[.rows[] | select(.run == $run)][0] // empty' "$ledger")
   fi
 
-  # 1. The task touched `blocked`: the largest of three counts of the same thing. A lane of this
+  # 1. The task touched `blocked`: the largest of four counts of the same thing. A lane of this
   #    run ended blocked (the ledger's BLOCKS), the task file counts an arrival at `blocked`, or
-  #    it counts moves into `blocked` in its `steps:` or `rounds:` map (`implement->blocked: 1`).
+  #    it counts the moves into `blocked` (`implement->blocked: 1`, a fresh block) or out of it
+  #    (`blocked->ci: 1`, a resumed one) in its `steps:` or `rounds:` map. Counting both directions
+  #    matters because some frontmatter records the moves out alone and none into it.
   local touched=0 count
   [ -n "$mine" ] && touched=$(jq -r '.blocks // 0' <<< "$mine")
-  for count in "$(frontmatter_map_value "$task_file" arrivals blocked)" "$(moves_into "$task_file" blocked)"; do
+  for count in "$(frontmatter_map_value "$task_file" arrivals blocked)" \
+    "$(moves_into "$task_file" blocked)" "$(moves_out_of "$task_file" blocked)"; do
     if above "${count:-0}" "$touched"; then touched=$count; fi
   done
   if at_least "$touched" "$blocks"; then row "task touched \`blocked\`" "$touched" "≥ $blocks" yes
@@ -189,11 +213,13 @@ signals() {
   elif at_least "$arrived" "$arrivals"; then row "arrivals at \`implement\`" "$arrived" "≥ $arrivals" yes
   else row "arrivals at \`implement\`" "$arrived" "≥ $arrivals" no; fi
 
-  # 3. A check failed for an environment reason: `ENVIRONMENT:` lines in the checks step's log.
+  # 3. A check failed for an environment reason: `ENVIRONMENT:` lines in any command step's log of
+  #    this task, not only the checks step's. The dispatcher writes one `<task> · <step>.log` per
+  #    command step into `commands/`.
   local env_lines=0 log
   while IFS= read -r log; do
     env_lines=$((env_lines + $(grep -c '^ENVIRONMENT:' "$log" || true)))
-  done < <(find "$home" -maxdepth 3 -type f -name "$task · checks.log" 2>/dev/null)
+  done < <(find "$home/commands" -maxdepth 1 -type f -name "$task · *.log" 2>/dev/null)
   if at_least "$env_lines" "$environment"; then row "\`ENVIRONMENT:\` check failures" "$env_lines" "≥ $environment" yes
   else row "\`ENVIRONMENT:\` check failures" "$env_lines" "≥ $environment" no; fi
 
