@@ -305,8 +305,9 @@ A slot for a tracker other than GitHub is a template under `claude-plugin/templa
 copied once like the other templates: the consumer copies it to
 `.spoolway/tracker-slots/<name>.md`, edits it, owns it, and names it in `TRACKER_SLOT`. The types
 never write that file, and nothing updates the copy: `setup.sh bump` prints a diff when the template
-it was copied from changes, and `setup.sh detect` lists the copy as present or missing like any
-template (`setup apply` copies none of these, since a slot is the consumer's choice). The
+it was copied from changes, and `setup.sh detect` lists the copy as present once there is one
+(`setup apply` copies none of these, and `detect` does not call one missing, since a slot is the
+consumer's choice). The
 companion ships one: `azure-devops-remote-mcp.md`, for the
 [remote Azure DevOps MCP server](https://learn.microsoft.com/en-us/azure/devops/mcp-server/remote-mcp-server?view=azure-devops),
 which serves Azure DevOps Services only, authenticates with Microsoft Entra ID, and documents no

@@ -295,6 +295,8 @@ detect() {
     if env_has "$consumer/$ENV_FILE" "$k"; then say "env $k	$(env_value "$consumer/$ENV_FILE" "$k")"; else say "env $k	missing"; fi
   done
   for f in $(all_targets); do
+    # a tracker slot is the consumer's choice, so it is a fact only once the consumer has copied one
+    case $f in .spoolway/tracker-slots/*) [ -e "$consumer/$f" ] || continue ;; esac
     if [ -e "$consumer/$f" ]; then say "file $f	present"; else say "file $f	missing"; fi
   done
   say "issue-tracker.md	$(tracker_doc)"

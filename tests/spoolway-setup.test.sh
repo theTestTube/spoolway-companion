@@ -165,8 +165,14 @@ out=$(bash "$setup" detect "$c" 2>&1)
 check "detect reads back what apply wrote" \
   'grep -qx "companion pointer	github" <<<"$out" && grep -qx "companion enabled	yes" <<<"$out" && grep -qx "inline entries	none" <<<"$out" && grep -qx "companion install	$REV" <<<"$out" && grep -qx "old plugin	none" <<<"$out" && grep -qx "env FINDINGS_REPO	missing" <<<"$out" && grep -qx "file scripts/spoolway/checks.sh	present" <<<"$out"' "$out"
 
-check "a tracker slot template is listed under .spoolway/tracker-slots, missing until a person copies it, and apply does not copy it" \
-  'grep -qx "file .spoolway/tracker-slots/azure-devops-remote-mcp.md	missing" <<<"$out" && ! grep -q "^file tracker-slots/" <<<"$out" && [ ! -e "$c/.spoolway/tracker-slots/azure-devops-remote-mcp.md" ] && [ ! -e "$c/tracker-slots" ]' "$out"
+check "a tracker slot template is no fact of detect until a person copies it, and apply does not copy it" \
+  '! grep -q "^file .*tracker-slots/azure-devops-remote-mcp.md" <<<"$out" && [ ! -e "$c/.spoolway/tracker-slots/azure-devops-remote-mcp.md" ] && [ ! -e "$c/tracker-slots" ]' "$out"
+mkdir -p "$work/slotcopy/.spoolway/tracker-slots"
+cp -r "$c/." "$work/slotcopy/" && cp "$templates/tracker-slots/azure-devops-remote-mcp.md" "$work/slotcopy/.spoolway/tracker-slots/azure-devops-remote-mcp.md"
+out_slot=$(bash "$setup" detect "$work/slotcopy" 2>&1)
+check "a copied tracker slot template is listed as present, at its consumer path, and no path at the consumer's root is" \
+  'grep -qx "file .spoolway/tracker-slots/azure-devops-remote-mcp.md	present" <<<"$out_slot" && ! grep -q "^file tracker-slots/" <<<"$out_slot"' "$out_slot"
+rm -rf "$work/slotcopy"
 
 # --- labels ---------------------------------------------------------------------------------
 
