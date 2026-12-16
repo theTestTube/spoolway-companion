@@ -911,7 +911,7 @@ tracker_same() {
 }
 
 # tracker_closing_reference <text>: succeeds when the text names an item of the tracker right after
-# a closing keyword, which a merge of the code host may act on. GitHub's own forms (`closes #3`, a
+# a closing keyword, which a merge of the code host may act on. GitHub's own forms (a keyword before `#3`, a
 # GitHub issue URL) are the ones `closing_keywords` finds and the caller's, so for GitHub this
 # finds none; with a provider it also finds a keyword before any URL and before `<prefix>#<n>`.
 tracker_closing_reference() {
