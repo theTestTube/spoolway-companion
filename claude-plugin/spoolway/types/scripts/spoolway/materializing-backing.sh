@@ -100,7 +100,7 @@ backed_ref() {
   if [ "$rc" = 0 ]; then
     repo=$tracker_ref_container; number=$tracker_ref_number
   elif [ "$rc" = 2 ]; then
-    echo "ENVIRONMENT: backing: $tracker_error" >&2
+    echo "ENVIRONMENT: backing: ${tracker_error#ENVIRONMENT: }" >&2
     exit 1
   elif [[ $ref =~ ^#([0-9]+)$ ]]; then
     number=${BASH_REMATCH[1]}
@@ -121,7 +121,7 @@ backed_ref() {
   rc=0
   tracker_item_exists "$repo" "$number" || rc=$?
   if [ "$rc" = 2 ]; then
-    echo "ENVIRONMENT: backing: could not ask the tracker for $repo#$number: $tracker_error" >&2
+    echo "ENVIRONMENT: backing: could not ask the tracker for $repo#$number: ${tracker_error#ENVIRONMENT: }" >&2
     exit 1
   fi
   return "$rc"

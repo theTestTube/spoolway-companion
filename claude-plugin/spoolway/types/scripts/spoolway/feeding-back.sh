@@ -351,7 +351,7 @@ close_dropped() {
     fi
     state=$tracker_item_state labels=$tracker_labels
     [ "$state" = OPEN ] || continue
-    case ",$labels," in *,run-report,*) ;; *) continue ;; esac
+    case ",${labels,,}," in *,run-report,*) ;; *) continue ;; esac
     text=$(printf 'The Feeding-back batch `%s` dropped this run report and closes it as not planned.\n\nReason: %s\n\nBatch digest: %s' "$run" "$2" "$digest")
     refuse_closing "$text"
     if close_report "$u" "not planned" "$text" "$labels"; then
@@ -456,7 +456,7 @@ close_participant() {
   item_parts "$url" || { note "$url was not closed: the tracker does not take it for an issue"; return 0; }
   local repo=$item_repo
   record=$scratch/participant.closing.$(printf '%s' "$url" | sha256sum | cut -c1-16)
-  case ",$has," in *,relayed,*) needs_person "$ref carries \`relayed\`: nothing is posted on it, though every mirror is done."; return 0 ;; esac
+  case ",${has,,}," in *,relayed,*) needs_person "$ref carries \`relayed\`: nothing is posted on it, though every mirror is done."; return 0 ;; esac
   if [ "$reason" = REOPENED ]; then
     needs_person "$ref was reopened, though every mirror is done: the batch does not close it again."
     return 0
@@ -523,7 +523,7 @@ carry_participants() {
       continue
     fi
     if ! tracker_list_open "$repo" 1000 url,labels,createdAt,stateReason \
-      '.[] | select(any(.labels[]; .name == "run-report") | not) | [.url, ([.labels[].name] | join(",")), .createdAt, (.stateReason // "")] | join("\u001f")'; then
+      '.[] | select(any(.labels[]; (.name | ascii_downcase) == "run-report") | not) | [.url, ([.labels[].name] | join(",")), .createdAt, (.stateReason // "")] | join("\u001f")'; then
       printf '%s\n' "$tracker_error" > "$err"
       note "the open participant issues of $repo could not be listed: $(err_line)"
       continue
@@ -557,7 +557,7 @@ carry_participants() {
       fi
       printf -- '- %s: age %s, %s\n' "$ref" "$age" "${mirrors:+mirrors }${mirrors:-no mirror}" >> "$carry_lines"
       if [ "$undone" = dropped ]; then
-        case ",$has," in
+        case ",${has,,}," in
           *,ready-for-human,*) ;;
           *) tracker_add_label "$url" ready-for-human \
             || { printf '%s\n' "$tracker_error" > "$err"; note "$url did not take the label ready-for-human: $(err_line)"; } ;;
@@ -865,8 +865,8 @@ if [ "$sub" = reply ]; then
       exit 2
     fi
     has=$tracker_labels
-    case ",$has," in *,run-report,*) echo "feeding-back: $url is a run report, not a participant issue"; continue ;; esac
-    case ",$has," in *,relayed,*) is_relayed=yes ;; *) is_relayed=no ;; esac
+    case ",${has,,}," in *,run-report,*) echo "feeding-back: $url is a run report, not a participant issue"; continue ;; esac
+    case ",${has,,}," in *,relayed,*) is_relayed=yes ;; *) is_relayed=no ;; esac
     if [ "$kind" = relayed ] && [ "$is_relayed" != yes ]; then
       echo "feeding-back: $url is listed as relayed but carries no relayed label: $url" >&2
       exit 64
@@ -982,7 +982,7 @@ if [ "$sub" = select ]; then
     [ -n "$url" ] || continue
     urgent=no
     for l in "${URGENT_LABELS[@]}"; do
-      case ",$labels," in *",$l,"*) urgent=yes ;; esac
+      case ",${labels,,}," in *",${l,,},"*) urgent=yes ;; esac
     done
     [ "$urgent" = yes ] || continue
     [ "$first" = yes ] || search_pause

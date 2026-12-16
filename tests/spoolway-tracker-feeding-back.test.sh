@@ -561,6 +561,57 @@ brun rotate
 check "without the key a URL of another tracker is no digest: exit 64, no provider call" '[ $rc -eq 64 ] && grep -q "is not the URL of the digest issue" "$work/err" && ! grep -q "^tracker" "$CALLS"' "$(said)"
 use_provider
 
+# --- Labels come back in the case the tracker kept ----------------------------------------------
+
+# select: an urgent label is urgent in any case.
+world
+add_item 60 OPEN "run-report,p1-high" "an urgent report"
+make_btask select
+brun select
+check "select: a run report labelled p1-high is as urgent as one labelled P1-high" \
+  '[ $rc -eq 0 ] && [ "$(cat "$bscratch/urgent.reports")" = "$U/60" ]' "$(said)"
+
+# drop: a run report is one whatever the case of its label, and the queue-state label goes in the spelling it has.
+world
+add_item 60 OPEN "Run-Report,Spoolway:Review,P1-high" "a report"
+make_btask route
+{ group "Drop it" drop "$U/60, $U/50#comment-1" "- reason: stale"; } > "$bscratch/route.md"
+brun apply
+check "apply drop: a report labelled Run-Report is closed as not planned, and keeps that label" \
+  '[ $rc -eq 0 ] && [ "$(item_field 60 .state)" = CLOSED ] && [ "$(item_field 60 .stateReason)" = NOT_PLANNED ] && [ "$(item_field 60 ".labels | sort | join(\",\")")" = "P1-high,Run-Report" ]' "$(said) $(item_field 60 .labels)"
+
+# reply: relayed and run-report are labels in any case.
+world
+add_f 101 OPEN "Relayed" "x"
+make_btask reply
+pblock 101 public acknowledge > "$bscratch/participants.md"
+brun reply
+check "reply: a public block on an issue labelled Relayed is refused" '[ $rc -eq 64 ] && grep -q "carries the relayed label" "$work/err"' "$(said)"
+world
+add_f 101 OPEN "Run-Report" "x"
+make_btask reply
+pblock 101 public acknowledge > "$bscratch/participants.md"
+brun reply
+check "reply: an issue labelled Run-Report is a run report, not a participant issue, and gets no comment" \
+  '[ $rc -eq 0 ] && grep -q "is a run report, not a participant issue" "$work/out" && [ "$(f_field 101 ".comments | length")" = 0 ]' "$(said)"
+
+# counts
+counts_world
+patch_item "$UF/101" '.labels += ["Relayed"]'
+brun counts
+check "counts: an issue labelled Relayed gets nothing posted and is not closed" '[ "$(f_field 101 .state)" = OPEN ] && [ "$(f_field 101 ".comments | length")" = 0 ]' "$(said)"
+counts_world
+patch_item "$U/62" '.state = "CLOSED" | .stateReason = "NOT_PLANNED"'
+patch_item "$UF/101" '.labels += ["Ready-For-Human"]'
+: > "$CALLS"
+brun counts
+check "counts: an issue that carries Ready-For-Human is not given ready-for-human again" \
+  '[ "$(f_field 101 .state)" = OPEN ] && ! grep -q "^tracker edit-labels $UF/101 --add" "$CALLS"' "$(said) $(grep edit-labels "$CALLS")"
+counts_world
+add_f 105 OPEN "Run-Report" "a report of the feedback container"
+brun counts
+check "counts: an open issue labelled Run-Report is no participant issue" '! digest_text | grep -q "feedback#105"' "$(digest_text)"
+
 # --- The end ------------------------------------------------------------------------------------
 
 check "gh was never asked an issue route nor api user" 'no_gh_issue' "$(cat "$GH_ILLEGAL")"

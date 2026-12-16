@@ -90,11 +90,14 @@ _tracker_caps=${_tracker_caps-}
 _tracker_caps_for=${_tracker_caps_for-}
 _tracker_noted=${_tracker_noted-}
 
-# _tracker_call <operation id> <args...>: runs the provider and leaves its stdout in `tracker_out`
-# and its stderr in `tracker_error`. Returns 0 when the provider did; 69 when it does not support
-# the operation, with `tracker_error` naming the operation and TRACKER_PROVIDER; 1 when the command
-# cannot run (126, 127) or `jq` is missing, with an `ENVIRONMENT:` line; the provider's own status
-# otherwise. The provider has no stdin, so it cannot eat the input of a caller's loop.
+# _tracker_call <operation id> <args...>: runs the provider and leaves its stdout in `tracker_out`.
+# Returns 0 when the provider did, with `tracker_error` empty and whatever the provider said on
+# stderr (a notice) passed on to this process's own stderr: `tracker_error` is what a failure said
+# and nothing else, so a caller that reads it after a negative answer never takes a notice for a
+# failure. Returns 69 when it does not support the operation, with `tracker_error` naming the
+# operation and TRACKER_PROVIDER; 1 when the command cannot run (126, 127) or `jq` is missing, with
+# an `ENVIRONMENT:` line; the provider's own status otherwise, with `tracker_error` holding its
+# stderr. The provider has no stdin, so it cannot eat the input of a caller's loop.
 _tracker_call() {
   local provider root err rc=0 first
   provider=$(companion_env TRACKER_PROVIDER)
@@ -110,7 +113,9 @@ _tracker_call() {
   rm -f "$err"
   first=${tracker_error%%$'\n'*}
   case $rc in
-    0) return 0 ;;
+    0) [ -z "$tracker_error" ] || printf '%s\n' "$tracker_error" >&2
+       tracker_error=
+       return 0 ;;
     69) tracker_error="TRACKER_PROVIDER does not support the operation \`$1\`${first:+: $first}"; return 69 ;;
     126 | 127) tracker_error="ENVIRONMENT: TRACKER_PROVIDER names a command that cannot run${first:+: $first}"; return 1 ;;
   esac

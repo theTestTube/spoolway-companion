@@ -39,7 +39,7 @@ ticket=$(frontmatter_value "$task_file" ticket)
 tracker_error=
 if ! issue_url "$ticket"; then
   if [ -n "$tracker_error" ]; then
-    echo "ENVIRONMENT: bind: could not check \`ticket:\` \"$ticket\": $tracker_error" >&2
+    echo "ENVIRONMENT: bind: could not check \`ticket:\` \"$ticket\": ${tracker_error#ENVIRONMENT: }" >&2
     exit 1
   fi
   echo "bind: \`ticket:\` is \"$ticket\", not the full URL of the spec's issue (https://github.com/<owner>/<repo>/issues/<n>, or the URL of an item of the tracker in use). $fix" >&2
@@ -51,7 +51,7 @@ if [ "$close" != false ]; then
   exit 1
 fi
 if ! tracker_read_state "$ticket" .state; then
-  echo "ENVIRONMENT: bind: could not read the spec $ticket: $tracker_error" >&2
+  echo "ENVIRONMENT: bind: could not read the spec $ticket: ${tracker_error#ENVIRONMENT: }" >&2
   exit 1
 fi
 state=$tracker_item_state

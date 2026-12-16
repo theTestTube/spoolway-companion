@@ -879,7 +879,7 @@ for kind in fail-unsupported fail-generic fail-environment; do
     case $kind in
       fail-unsupported) want=$op; want2=TRACKER_PROVIDER ;;
       fail-generic) want="the tracker refused the call"; want2=$want ;;
-      fail-environment) want="ENVIRONMENT: no credential for the tracker is set"; want2=$want ;;
+      fail-environment) want="no credential for the tracker is set"; want2=$want ;;
     esac
     check "bind: $kind on $op fails with ENVIRONMENT, naming what the provider said" \
       '[ $rc -eq 1 ] && grep -q "^ENVIRONMENT: bind" "$work/err" && grep -qF "$want" "$work/err" && grep -qF "$want2" "$work/err"' "$(said)"
@@ -985,6 +985,105 @@ check "drafts: MATERIALIZING_REPO names the container, so a refused resolve-cont
   '! grep -q "^tracker resolve-container" "$CALLS" && ! grep -q "MATERIALIZING_REPO is unset" "$work/err"' "$(said)"
 rm -f "$state"/fail.*
 : > "$COMPANION_ENV_FILE"
+
+# --- Review fixes: stderr of a success, label case, citers, doubled prefix -----------------------
+
+# A provider's stderr on a success is its notice, not an error: tracker_error stays empty, so a
+# caller that reads it after a negative answer does not mistake the notice for a failure.
+cat > "$work/bin/noisy-provider" <<'FAKE'
+#!/bin/sh
+echo "notice: the token expires in 3 days" >&2
+exec "$FAKE_TRACKER_REAL" "$@"
+FAKE
+chmod +x "$work/bin/noisy-provider"
+export FAKE_TRACKER_REAL="$provider"
+reset_state
+add_item 1 OPEN "" "the spec"
+TRACKER_PROVIDER="$work/bin/noisy-provider" modcall 'tracker_parse_ref https://github.com/o/r/issues/7; echo "rc=$? err=[$tracker_error]"'
+check "a success leaves tracker_error empty, a provider's notice on stderr included" 'grep -qxF "rc=1 err=[]" "$work/out"' "$(said)"
+check "a provider's notice on a success is shown on stderr, not dropped" 'grep -qF "notice: the token expires" "$work/err"' "$(said)"
+mspec=https://github.com/o/r/issues/1
+mtask bind 'close_on_merge: false'
+TRACKER_PROVIDER="$work/bin/noisy-provider" mrun materializing-bind.sh
+check "bind: a notice on parse-ref is not an ENVIRONMENT failure: a GitHub URL is still not the spec's URL" \
+  '[ $rc -eq 1 ] && ! grep -q "^ENVIRONMENT" "$work/err" && grep -q "not the full URL of the spec" "$work/err"' "$(said)"
+mspec=$U/1
+printf -- '- https://github.com/o/r/issues/2 | draft: none\n' > "$ms/tickets.md"
+mtask drafts
+TRACKER_PROVIDER="$work/bin/noisy-provider" mrun materializing-drafts.sh
+check "drafts: a notice on parse-ref is not an ENVIRONMENT failure: a GitHub URL is still a bad ticket" \
+  '! grep -q "^ENVIRONMENT" "$work/err" && grep -q "is not the full URL of an issue" "$ms/drafts.problems.md"' "$(said)"
+reset_state
+merge_setup n1 https://github.com/o/r/issues/11
+TRACKER_PROVIDER="$work/bin/noisy-provider" run_merge
+check "merge: a notice on parse-ref is not a failed check: a GitHub URL is not a full issue URL" \
+  '[ $rc -ne 0 ] && grep -q "is not a full issue URL" "$work/err" && ! grep -q "could not check the ticket" "$work/err"' "$(mrep)"
+
+# Labels come back in the case the tracker kept: every decision on one compares without it.
+for lbl in Wayfinder:Map Ready-For-Human; do
+  reset_state
+  merge_setup l1 "$U/11"
+  add_item 11 OPEN "$lbl,keep-me" "$met"
+  run_merge
+  check "merge: a ticket labelled $lbl is never closed, whatever the case the tracker kept" \
+    '[ $rc -eq 0 ] && ! closed 11 && [ "$(wc -l < "$MERGES")" -eq 1 ]' "$(mrep)"
+done
+reset_state
+merge_setup l2 "$U/11"
+add_item 11 OPEN "Spoolway:In-Progress,Needs-Triage,keep-me" "$met"
+run_merge
+check "merge: the queue-state labels are removed whatever their case, in the spelling the ticket carries" \
+  '[ $rc -eq 0 ] && closed 11 && [ "$(item_field 11 ".labels | sort | join(\",\")")" = keep-me ] && grep -q "edit-labels $U/11 --remove Needs-Triage" "$CALLS"' "$(mrep) $(item_field 11 .labels)"
+reset_state
+merge_setup l3 "$U/11"
+add_item 3 OPEN "Run-Report,Needs-Triage" "A report."
+add_item 11 OPEN "" "$met"$'\nOrigin, from the weekly digest:\n- '"$U/3"$'\n'
+run_merge
+check "merge: a run report the tracker labelled Run-Report is one, and is closed" \
+  '[ $rc -eq 0 ] && closed 3 && ! grep -q "is not labelled run-report" "$work/out"' "$(mrep)"
+check "merge: the report keeps its run-report label, in the case it has" '[ "$(item_field 3 ".labels | sort | join(\",\")")" = Run-Report ]' "$(item_field 3 .labels)"
+
+# The citers of an item: when the cited URL itself cannot be parsed, no filter can be built.
+cat > "$work/bin/blind-provider" <<'FAKE'
+#!/bin/sh
+if [ "$1" = parse-ref ] && [ "$2" = "$FAKE_BLIND_URL" ]; then echo "the tracker lost its session" >&2; exit 1; fi
+exec "$FAKE_TRACKER_REAL" "$@"
+FAKE
+chmod +x "$work/bin/blind-provider"
+reset_state
+add_item 3 OPEN "run-report" "A report."
+add_item 11 OPEN "" $'Origin, from the weekly digest:\n- '"$U/3"$'\n'
+FAKE_BLIND_URL="$U/3" TRACKER_PROVIDER="$work/bin/blind-provider" modcall "tracker_citers $U/3 org 'true'; echo \"rc=\$?\""
+check "citers: a cited URL the provider cannot parse is 2 with nothing printed, not an empty other-container filter" \
+  '[ "$(cat "$work/out")" = rc=2 ] && grep -q "the tracker lost its session" "$work/err"' "$(said)"
+modcall "tracker_citers $U/3 org 'true'; echo \"rc=\$?\""
+check "citers: with the cited URL parsed, the same candidate in the same container is left out as the cited item's own" \
+  '[ "$(cat "$work/out")" = rc=0 ]' "$(said)"
+
+# An ENVIRONMENT line of the provider is shown once, not behind the step's own prefix.
+for op in parse-ref read-state; do
+  reset_state
+  add_item 1 OPEN "" "the spec"
+  mspec=$U/1
+  mtask bind 'close_on_merge: false'
+  fail_op "$op" fail-environment
+  mrun materializing-bind.sh
+  check "bind: an ENVIRONMENT failure on $op carries the prefix once" \
+    '[ $rc -eq 1 ] && grep -q "^ENVIRONMENT: bind" "$work/err" && ! grep -q "ENVIRONMENT:.*ENVIRONMENT:" "$work/err"' "$(said)"
+  rm -f "$state"/fail.*
+done
+reset_state
+add_item 7 OPEN "" "a backing issue"
+printf -- '- a claim backed by an item URL | wiki: none | ref: %s/7\n' "$U" > "$ms/recall.candidates.md"
+for op in parse-ref item-exists; do
+  rm -f "$ms"/recall.md "$ms"/recall.dropped.md
+  mtask backing
+  fail_op "$op" fail-environment
+  mrun materializing-backing.sh
+  check "backing: an ENVIRONMENT failure on $op carries the prefix once" \
+    '[ $rc -eq 1 ] && grep -q "^ENVIRONMENT: backing" "$work/err" && ! grep -q "ENVIRONMENT:.*ENVIRONMENT:" "$work/err"' "$(said)"
+  rm -f "$state"/fail.*
+done
 
 # --- The end ------------------------------------------------------------------------------------
 

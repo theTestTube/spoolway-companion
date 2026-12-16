@@ -471,6 +471,12 @@ tracker_write_body() {
 # tests/spoolway-merge.test.sh fails when the two differ.
 TRACKER_QUEUE_LABELS=(spoolway:in-progress spoolway:review needs-triage needs-info ready-for-agent ready-for-human)
 
+# _tracker_carried_label <label> <labels, one per line>: prints the label as the item carries it
+# and succeeds when it does, else fails. A tracker keeps the case first used for a label (Azure
+# DevOps does), so labels are compared without regard to case, and a removal is asked in the
+# spelling the item has, which the tracker accepts. With today's lowercase labels it is the label.
+_tracker_carried_label() { grep -ixF -m1 -- "$1" <<< "$2"; }
+
 # _tracker_close_reason <completed | "not planned">: sets `_tracker_close_word` to the reason as a
 # provider spells it, or fails, with `tracker_close_error`, for a reason it must not be given: one
 # that is neither, or `not planned` when the provider's `state-mapping` is not verified, which may
@@ -519,7 +525,7 @@ tracker_close_issue() {
       _tracker_call close-item "$url" "$word" || { tracker_close_error=$tracker_error; return 1; }
     fi
     for label in "${TRACKER_QUEUE_LABELS[@]}"; do
-      grep -qxF -- "$label" <<< "$has" || continue
+      label=$(_tracker_carried_label "$label" "$has") || continue
       if ! _tracker_call edit-labels "$url" --remove "$label"; then
         tracker_kept_labels+=("$label")
         tracker_kept_errors+=("$tracker_error")
@@ -536,7 +542,7 @@ tracker_close_issue() {
     return 1
   fi
   for label in "${TRACKER_QUEUE_LABELS[@]}"; do
-    grep -qxF -- "$label" <<< "$has" || continue
+    label=$(_tracker_carried_label "$label" "$has") || continue
     if ! gh issue edit "$url" --remove-label "$label" < /dev/null > /dev/null 2> "$err"; then
       tracker_kept_labels+=("$label")
       tracker_kept_errors+=("$(cat "$err")")
@@ -955,6 +961,8 @@ tracker_origin_urls() {
 # `read-thread` and its lists checked, as for GitHub's timeline. A provider that has not verified
 # its `citation-discovery` is no evidence of an absent citer, so nothing is printed and the status
 # is 2, naming the declaration: a caller that closes on an empty answer closes what is still cited.
+# The same when the cited URL itself is not one the provider parses: the filter that leaves out the
+# cited item's own container could not be built.
 _tracker_citers_provider() {
   local url=$1 owner=${2:-} team=${3:-} cited cands c doc assoc found=0 cands_owner
   _tracker_declare citation-discovery
@@ -969,7 +977,13 @@ _tracker_citers_provider() {
     return 2
   fi
   cands=$(jq -r '.[] | .url // empty' <<< "$tracker_out")
-  tracker_parse_ref "$url" > /dev/null || true
+  # The cited item's own container is what the "other container" filter compares with: when it
+  # cannot be told, no filter can be built, and nothing is printed.
+  if ! tracker_parse_ref "$url" > /dev/null; then
+    [ -n "$tracker_error" ] || tracker_error="TRACKER_PROVIDER does not take the cited item \`$url\` for an item, so no citer can be placed in another container"
+    echo "tracker: $tracker_error" >&2
+    return 2
+  fi
   cited=$tracker_ref_container
   if [ -n "$team" ]; then
     _tracker_declare author-association

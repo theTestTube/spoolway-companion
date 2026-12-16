@@ -423,8 +423,8 @@ ticket_read() {
 
   must_stay=0
   [ "$(frontmatter_value "$file" close_on_merge)" = false ] && must_stay=1
-  if printf '%s\n' "$issue_labels" | grep -qxF wayfinder:map; then must_stay=1; fi
-  if printf '%s\n' "$issue_labels" | grep -qxF ready-for-human; then must_stay=1; fi
+  if printf '%s\n' "$issue_labels" | grep -qixF wayfinder:map; then must_stay=1; fi
+  if printf '%s\n' "$issue_labels" | grep -qixF ready-for-human; then must_stay=1; fi
   if ! tracker_count_children "$ticket"; then
     refuse "could not read the sub-issues of the ticket $ticket of the task \`$ticket_task\`; a spec must never be closed, and nothing can tell whether it is one${tracker_error:+ ($tracker_error)}"
   fi
@@ -714,7 +714,7 @@ close_run_reports() {
       continue
     fi
     rinfo=$tracker_doc
-    if ! printf '%s' "$rinfo" | jq -e 'any(.labels[]?; .name == "run-report")' > /dev/null 2>&1; then
+    if ! printf '%s' "$rinfo" | jq -e 'any(.labels[]?; (.name | ascii_downcase) == "run-report")' > /dev/null 2>&1; then
       echo "merge: $report is not labelled run-report; left alone"
       continue
     fi
