@@ -854,5 +854,6 @@ Four rules hold for every caller:
 - It takes no destructive step (a close, a label removal, a tie between items) on evidence that a
   declaration leaves unverified.
 - A 69 is a failure naming the operation, except for `link-item-to-code`.
-- With none of the keys set there is no provider and no slot file, so there is no declaration to
-  read: the callers use `gh`.
+- With none of the keys set there is no provider, and the lanes read the default slot, whose
+  declarations are GitHub's reference behaviour (all at their verified values, `create-idempotence`
+  `none`): the callers use `gh`.
