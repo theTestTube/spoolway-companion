@@ -12,6 +12,10 @@ How an entry reads its inputs. A `<ref>` is the item's URL, passed to `gh` as it
 
 ## Declarations
 
+The four `verified` values are the reference behaviour of GitHub, the one the contract and the step
+scripts already rely on, with the shapes captured in `tests/fixtures/gh` of the companion; none of
+them was measured again for this file.
+
 - contract: 1
 - server: gh, the GitHub CLI; no MCP server
 - body-fidelity: exact
@@ -234,7 +238,7 @@ How an entry reads its inputs. A `<ref>` is the item's URL, passed to `gh` as it
   ```
 
 - answer: the array as printed, newest created first
-- notes: `--in title` and `--in body` are `in:title` and `in:body`, `--in any` is `in:title,body`; `--created-since <since>` adds `created:>=<since>` to the search text; `--with-body` adds `body` to the fields of `--json`; pass `--label` once for each label and leave it out when there is none; the default of `<state>` is `open` and of `<limit>` is 30
+- notes: `--in title` and `--in body` are `in:title` and `in:body`; for `--in any` leave out `in:<in>`, which makes GitHub search the title, the body and the comments, a wider answer than the contract asks and one it allows; `--created-since <since>` adds `created:>=<since>` to the search text; `--with-body` adds `body` to the fields of `--json`; pass `--label` once for each label and leave it out when there is none; the default of `<state>` is `open` and of `<limit>` is 30. A caller that reads metadata only keeps the fields it needs from the answer, for example `| jq '[.[] | {number, url, labels, state, createdAt, updatedAt}]'`, so that no title reaches the lane
 
 ## list-items
 
@@ -247,7 +251,7 @@ How an entry reads its inputs. A `<ref>` is the item's URL, passed to `gh` as it
   ```
 
 - answer: the array as printed, newest created first
-- notes: for a `<container>` run the first step; for `--child-of <ref>` run the second, with the container and number of that ref, and apply `<state>`, `<label>`, `<since>` and `<limit>` to its answer yourself, since it takes none. `--created-since <since>` adds `--search "created:>=<since>"` to the first step; `--with-body` adds `body` to its `--json` fields; pass `--label` once for each label and leave it out when there is none; the default of `<state>` is `open` and of `<limit>` is 30
+- notes: for a `<container>` run the first step; for `--child-of <ref>` run the second, with the container and number of that ref, and apply `<state>`, `<label>`, `<since>` and `<limit>` to its answer yourself, since it takes none. `--created-since <since>` adds `--search "created:>=<since>"` to the first step; `--with-body` adds `body` to its `--json` fields; pass `--label` once for each label and leave it out when there is none; the default of `<state>` is `open` and of `<limit>` is 30. A caller that reads metadata only keeps the fields it needs from the answer, for example `| jq '[.[] | {number, url, labels, state, createdAt, updatedAt}]'`, so that no title reaches the lane
 
 ## list-citations
 

@@ -28,6 +28,8 @@ check "intake reads the open public issues with no creation window, and those cr
   'grep -qF -- "\`list-items\` of \`<public>\` with \`--state open --limit 1000\`" "$intake" && grep -qF -- "--state all --created-since <the digest" "$intake"'
 check "intake leaves out run-report issues, reads metadata only and asks for no comment body" \
   'grep -qF "none of whose \`labels\` has the name \`run-report\`" "$intake" && grep -qF "as metadata only (no \`--with-body\`)" "$intake" && ! grep -qF authorAssociation "$intake" && grep -qF "read no comment'"'"'s body" "$intake"'
+check "intake keeps the metadata fields of a participant issue and never reads its title" \
+  'grep -qF "Keep only its \`number\`, \`url\`, \`labels\`, \`state\`, \`createdAt\` and" "$intake" && grep -qF "the title is never read" "$intake"'
 check "route writes the public URL in the mirror's Origin list, through the command" \
   'grep -qF "origins.md" "$route" && grep -qF "writes that URL in an \`Origin\` list on the mirror" "$route"'
 check "the pipeline version is past 1.6" 'grep -qxF "version: \"1.8\"" "$types/pipelines/feeding-back.yml"'

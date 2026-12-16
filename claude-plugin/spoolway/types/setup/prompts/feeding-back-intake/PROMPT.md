@@ -38,7 +38,9 @@ issue, no comment, no file in the repository. Nobody is at the pane.
   leaving out the `run-report` ones: `list-items` of `<public>` with `--state open --limit 1000`,
   keeping each issue none of whose `labels` has the name `run-report`, then the same with
   `--state all --created-since <the digest's createdAt date>` (and `--limit 1000`); an
-  issue in both counts once. Of the private one, read the open issues that carry the `relayed` label
+  issue in both counts once. Keep only its `number`, `url`, `labels`, `state`, `createdAt` and
+  `updatedAt`, in the same call when it is a shell command (the slot's notes give the projection):
+  the title is never read. Of the private one, read the open issues that carry the `relayed` label
   and none of `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. A Context that names no
   such repository means there is no participant feedback this week.
 
