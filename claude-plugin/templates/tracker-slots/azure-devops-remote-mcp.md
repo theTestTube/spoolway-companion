@@ -338,7 +338,7 @@ measures one, following the open problems of the contract, raises it in its own 
 ## link-item-to-code
 
 - status: unsupported
-- notes: the page lists `link_to_pull_request` and `add_artifact_link` of `wit_work_item_link_write`, for Azure Repos pull requests, branches and commits, and they take project and repository ids that no operation of this slot finds; and this series keeps pull requests on GitHub, which they do not serve. Code on GitHub is tied from the pull request side, by the item's number written in its body, if the consumer connected Azure Boards to GitHub (unmeasured). No operation runs; a consumer whose code is on Azure Repos writes this entry in its copy after measuring a call
+- notes: the page lists `link_to_pull_request` and `add_artifact_link` of `wit_work_item_link_write`, for Azure Repos pull requests, branches and commits, and they take project and repository ids that no operation of this slot finds; and the pipelines keep pull requests on GitHub, which those actions do not serve. Code on GitHub is tied from the pull request side, by the item's number written in its body, if the consumer connected Azure Boards to GitHub (unmeasured). No operation runs; a consumer whose code is on Azure Repos writes this entry in its copy after measuring a call
 
 ## What this template leaves open
 
