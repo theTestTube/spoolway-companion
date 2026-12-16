@@ -34,9 +34,12 @@ The project's vocabulary is in [GLOSSARY.md](GLOSSARY.md).
   - `templates/` holds files a consumer copies once and owns from then on, laid out like the
     consumer with `setup/` for `.spoolway/`, `github/` for `.github/` and `claude/` for `.claude/`: the `github.sh`
     issue-tracking hook, the `spoolway-issues.yml` workflow that closes a task's issue when its
-    pull request merges, the `checks`, `handover` and `extra-*` consumer scripts, and the
-    `missing-plugin.sh` SessionStart hook (see Install).
-    `/spoolway-companion:setup` copies them; nothing ever updates a copy.
+    pull request merges, the `checks`, `handover` and `extra-*` consumer scripts, the
+    `missing-plugin.sh` SessionStart hook (see Install), and the tracker slots of an issue tracker
+    other than GitHub under `tracker-slots/`, which a consumer copies to `.spoolway/tracker-slots/`
+    by hand (see Extension points).
+    `/spoolway-companion:setup` copies them, except the tracker slots, which a person copies; nothing
+    ever updates a copy.
 - `tests/` holds the tests. They are outside `claude-plugin/`, so they are not installed.
 - `.spoolway/`, `scripts/` and `.github/` make this repository a consumer of its own types.
 
@@ -111,7 +114,7 @@ implements in [docs/tracker-slot.md](docs/tracker-slot.md); the setup skill in
 | `scripts/spoolway/extra-worktree.sh`, `extra-handover.sh`, `extra-cleanup.sh` | a worktree, a pull request and a cleanup in each extra repository a task's `repos` names | write them to pass at once and block a task naming more than one repository, as this repository's own do |
 | `.spoolway/companion.env` | `KEY=value` lines read by the shipped scripts (below); an environment variable that is set and not empty wins | each key's own, in the table below |
 | `docs/agents/projects.md` | the projects, the rule for `repos`, and any private feedback repository | the project is the repository itself |
-| the tracker slot: `TRACKER_SLOT` and `TRACKER_MCP_PREFIX`, `TRACKER_PROVIDER` | a Markdown file that maps each neutral tracker operation to a call, for the lanes, and a provider command that serves them to the shell steps ([docs/tracker-slot.md](docs/tracker-slot.md)) | GitHub through `gh` |
+| the tracker slot: `TRACKER_SLOT` and `TRACKER_MCP_PREFIX`, `TRACKER_PROVIDER` | a Markdown file that maps each neutral tracker operation to a call, for the lanes, and a provider command that serves them to the shell steps ([docs/tracker-slot.md](docs/tracker-slot.md)); a slot for the remote Azure DevOps MCP server is a template, `claude-plugin/templates/tracker-slots/azure-devops-remote-mcp.md`, copied once | GitHub through `gh` |
 | `.spoolway/hooks/github.sh` | the issue-tracking hook, copied from `claude-plugin/templates/` | tasks still run; no `spoolway:*` labels, no close on merge, no issue reads |
 | `.claude/hooks/missing-plugin.sh` | the SessionStart hook that names a required plugin that is not installed, copied from `claude-plugin/templates/claude/hooks/` and registered in `.claude/settings.json` | nothing says a plugin is missing: the session just lacks it |
 

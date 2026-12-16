@@ -171,10 +171,10 @@ locked() { [ -f "$consumer/$LOCK" ] && cut -f2 "$consumer/$LOCK" | grep -qxF -- 
 
 # template_target <path under templates/>: the consumer path it is copied to.
 template_target() {
-  case "$1" in setup/*) echo ".spoolway/${1#setup/}" ;; github/*) echo ".github/${1#github/}" ;; claude/*) echo ".claude/${1#claude/}" ;; *) echo "$1" ;; esac
+  case "$1" in setup/*) echo ".spoolway/${1#setup/}" ;; github/*) echo ".github/${1#github/}" ;; claude/*) echo ".claude/${1#claude/}" ;; tracker-slots/*) echo ".spoolway/$1" ;; *) echo "$1" ;; esac
 }
 template_source() {
-  case "$1" in .spoolway/*) echo "$templates/setup/${1#.spoolway/}" ;; .github/*) echo "$templates/github/${1#.github/}" ;; .claude/*) echo "$templates/claude/${1#.claude/}" ;; *) echo "$templates/$1" ;; esac
+  case "$1" in .spoolway/tracker-slots/*) echo "$templates/${1#.spoolway/}" ;; .spoolway/*) echo "$templates/setup/${1#.spoolway/}" ;; .github/*) echo "$templates/github/${1#.github/}" ;; .claude/*) echo "$templates/claude/${1#.claude/}" ;; *) echo "$templates/$1" ;; esac
 }
 
 # pipelines_taken: the pipelines this consumer takes, by name: the answer, else the subset or the

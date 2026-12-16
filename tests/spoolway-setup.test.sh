@@ -165,6 +165,9 @@ out=$(bash "$setup" detect "$c" 2>&1)
 check "detect reads back what apply wrote" \
   'grep -qx "companion pointer	github" <<<"$out" && grep -qx "companion enabled	yes" <<<"$out" && grep -qx "inline entries	none" <<<"$out" && grep -qx "companion install	$REV" <<<"$out" && grep -qx "old plugin	none" <<<"$out" && grep -qx "env FINDINGS_REPO	missing" <<<"$out" && grep -qx "file scripts/spoolway/checks.sh	present" <<<"$out"' "$out"
 
+check "a tracker slot template is listed under .spoolway/tracker-slots, missing until a person copies it, and apply does not copy it" \
+  'grep -qx "file .spoolway/tracker-slots/azure-devops-remote-mcp.md	missing" <<<"$out" && ! grep -q "^file tracker-slots/" <<<"$out" && [ ! -e "$c/.spoolway/tracker-slots/azure-devops-remote-mcp.md" ] && [ ! -e "$c/tracker-slots" ]' "$out"
+
 # --- labels ---------------------------------------------------------------------------------
 
 printf 'bug\nspoolway:task\n' > "$GH_LABELS"
@@ -335,9 +338,12 @@ now=$(git -C "$c" rev-parse HEAD)
 printf -- '---\ncites: .spoolway/plugin.lock\nverified_commit: %s\nverified: 2026-01-01\n---\nThe lock names a revision.\n' "$now" > "$c/docs/pages/lock-page.md"
 printf -- '---\ncites: scripts/spoolway/materializing-drafts.sh\nverified_commit: %s\nverified: 2026-01-01\n---\nThe drafts script.\n' "$with_handover" > "$c/docs/pages/script-page.md"
 printf -- '---\ncites: README.md\nverified_commit: %s\nverified: 2026-01-01\n---\nThe readme.\n' "$now" > "$c/docs/pages/readme-page.md"
+mkdir -p "$c/.spoolway/tracker-slots"
+cp "$templates/tracker-slots/azure-devops-remote-mcp.md" "$c/.spoolway/tracker-slots/azure-devops-remote-mcp.md"
 commit_all "$c" "format"
 git -C "$c" push -q origin trunk
 cp -a "$repo/claude-plugin" "$STUB_SOURCES/$NEW"
+printf '# a line the new revision adds to the slot\n' >> "$STUB_SOURCES/$NEW/templates/tracker-slots/azure-devops-remote-mcp.md"
 printf '# a line the new revision adds\n' >> "$STUB_SOURCES/$NEW/templates/setup/hooks/github.sh"
 printf '# a line the new revision adds to drafts\n' >> "$STUB_SOURCES/$NEW/spoolway/types/scripts/spoolway/materializing-drafts.sh"
 bash "$STUB_SOURCES/$NEW/spoolway/types.sh" manifest > "$STUB_SOURCES/$NEW/spoolway/types.manifest"
@@ -365,6 +371,8 @@ check "bump retakes the types and the lock" 'grep -qx "revision $NEW" "$bw/.spoo
 check "bump writes back a missing consumer script" '[ -x "$bw/scripts/spoolway/handover.sh" ]' "$out"
 check "bump prints the template's change and leaves the consumer's copy alone" \
   'grep -q "^+# a line the new revision adds" <<<"$out" && grep -q "template setup/hooks/github.sh changed upstream" <<<"$out" && cmp -s "$bw/.spoolway/hooks/github.sh" "$work/github.sh.before"' "$out"
+check "bump prints the change of a copied tracker slot template, at its consumer path, and leaves the copy alone" \
+  'grep -q "template tracker-slots/azure-devops-remote-mcp.md changed upstream; apply to .spoolway/tracker-slots/azure-devops-remote-mcp.md by hand" <<<"$out" && grep -q "^+# a line the new revision adds to the slot" <<<"$out" && cmp -s "$bw/.spoolway/tracker-slots/azure-devops-remote-mcp.md" "$templates/tracker-slots/azure-devops-remote-mcp.md"' "$out"
 check "bump retakes the changed materializing type into the consumer" \
   'grep -qx "# a line the new revision adds to drafts" "$bw/scripts/spoolway/materializing-drafts.sh" && [ -x "$bw/scripts/spoolway/materializing-drafts.sh" ]' "$out"
 check "bump commits on a branch it created, in a checkout of its own, one commit ahead of the default branch" \

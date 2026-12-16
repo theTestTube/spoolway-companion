@@ -198,6 +198,112 @@ check "mutation: a slot that is not UTF-8 fails" 'slot_lint "$m" | grep -q "not 
 m=$work/page.md; cp "$page" "$m"; sed -i 's/^| \[`link-item-to-code`\](#link-item-to-code) |/| [`frobnicate`](#frobnicate) | an operation this slot lacks |\n&/' "$m"
 check "an operation id of the contract page, not of this test, is required of a slot" 'slot_lint "$default_slot" "$m" | grep -q "no \`## frobnicate\` section"'
 
+# --- (a2) The Azure DevOps remote MCP server template ----------------------------------------------
+
+azure=$repo/claude-plugin/templates/tracker-slots/azure-devops-remote-mcp.md
+
+# call_lines <slot>: every line inside a fenced block, trimmed.
+call_lines() { awk '/^[ \t]*```/ { f = !f; next } f { sub(/^[ \t]+/, ""); print }' "$1"; }
+
+# flat <file>: the text on one line, so that a phrase the template wraps is still one phrase.
+flat() { tr '\n' ' ' < "$1" | sed 's/  */ /g'; }
+
+# azure_statement_problems <slot>: a statement the template must make and does not. The fixed
+# phrases are the template's own words; the page is linked, never quoted.
+azure_statement_problems() {
+  local f=$1 p text
+  text=$(flat "$f")
+  for p in 'https://learn.microsoft.com/en-us/azure/devops/mcp-server/remote-mcp-server' \
+    'Azure DevOps Services only, not Azure DevOps Server' 'Authentication is Microsoft Entra ID' \
+    'The parameters are undocumented' 'other than `action` is unverified' \
+    '.spoolway/tracker-slots/azure-devops-remote-mcp.md' 'A consumer with this slot and no provider gets no body operation' \
+    'SET-WORK-ITEM-TYPE' 'cannot hold through this slot as a barrier'; do
+    grep -qF -- "$p" <<<"$text" || echo "$f: does not say \`$p\`"
+  done
+}
+
+# azure_declaration_problems <slot>: a declaration above its least verified value. Nothing was
+# measured against an organisation, so nothing may claim it.
+azure_declaration_problems() {
+  local f=$1 d
+  for d in body-fidelity:unverified marker-survival:unverified citation-discovery:unverified author-association:unverified \
+    state-mapping:unverified create-idempotence:none; do
+    grep -qx -- "- ${d%%:*}: ${d#*:}" "$f" || echo "$f: ${d%%:*} is not ${d#*:}"
+  done
+}
+
+# azure_unsupported_problems <slot>: whoami and link-item-to-code are unsupported, with a reason and no call.
+azure_unsupported_problems() {
+  local f=$1 id
+  for id in whoami link-item-to-code; do
+    section "$f" "$id" | grep -qx -- "- status: unsupported" && section "$f" "$id" | grep -q "^- notes: ." \
+      && ! section "$f" "$id" | grep -q "^- call:" || echo "$f: $id is not unsupported with a reason and no call"
+  done
+}
+
+# azure_tool_problems <slot>: a tool step that names a tool or an action the Microsoft page does not
+# list for the wit and core toolsets, a comment edit (a comment is never edited), a `gh` step, and a
+# body entry that does not begin with the provider check.
+azure_tool_problems() {
+  local f=$1
+  call_lines "$f" | awk -v file="$f" '
+    BEGIN {
+      split("wit_work_item:get,get_batch,list_comments,my,list_revisions,list_for_iteration,get_type wit_work_item_write:create,update,update_batch,add_child wit_work_item_comment_write:add,update wit_work_item_link_write:link,unlink,link_to_pull_request,add_artifact_link wit_query:get,get_results,search,list", t, " ")
+      for (i in t) { split(t[i], kv, ":"); acts[kv[1]] = "," kv[2] "," }
+      n = split("search_workitem wit_query_by_wiql core_list_projects", o, " "); for (i = 1; i <= n; i++) plain[o[i]] = 1
+    }
+    /^\$ gh( |$)/ { print file ": a step runs gh: " $0; next }
+    /^\$\{TRACKER_MCP_PREFIX\}/ {
+      tool = $0; sub(/^\$\{TRACKER_MCP_PREFIX\}/, "", tool); sub(/[ {].*/, "", tool)
+      if (tool in plain) next
+      if (!(tool in acts)) { print file ": `" tool "` is not a wit or core tool of the page"; next }
+      if (match($0, /"action": "[a-z_]+"/)) { a = substr($0, RSTART + 11, RLENGTH - 12) } else a = ""
+      if (a == "" || index(acts[tool], "," a ",") == 0) print file ": `" tool "` has action `" a "`, not one the page lists for it"
+      if (tool == "wit_work_item_comment_write" && a == "update") print file ": a comment is edited, and a comment is never edited"
+    }'
+  local id
+  for id in read-body write-body body-matches; do
+    [ "$(section "$f" "$id" | grep -m1 -A0 -F '$ ' )" = '  $ . scripts/spoolway/lib.sh && [ -n "$(companion_env TRACKER_PROVIDER)" ]' ] || echo "$f: $id does not begin with the TRACKER_PROVIDER check"
+  done
+}
+
+check "the Azure DevOps template says what it must: the page, Services only, Entra ID, undocumented parameters, its copy path, no provider, the type to set, no barrier on titles" \
+  '[ -z "$(azure_statement_problems "$azure")" ]' "$(azure_statement_problems "$azure" | head -5)"
+check "the Azure DevOps template declares nothing above its least verified value" \
+  '[ -z "$(azure_declaration_problems "$azure")" ]' "$(azure_declaration_problems "$azure" | head -5)"
+check "every tool and action the Azure DevOps template calls is one the page lists, and no step runs gh or edits a comment" \
+  '[ -z "$(azure_tool_problems "$azure")" ]' "$(azure_tool_problems "$azure" | head -5)"
+check "the Azure DevOps template gives whoami and link-item-to-code as unsupported, each with its reason: no documented tool serves them" \
+  '[ -z "$(azure_unsupported_problems "$azure")" ]' "$(azure_unsupported_problems "$azure" | head -5)"
+check "the Azure DevOps template names the server and the date its tool list was read" \
+  'grep -qE "^- server: the remote Azure DevOps MCP server, .* 2026-12-16" "$azure"'
+check "the Azure DevOps template maps by state category and never by a state name or System.Reason" \
+  'section "$azure" read-state | grep -q "by category, never by the name of the state" && section "$azure" close-item | grep -q "never written in \`System.Reason\`"'
+
+for phrase in 'Azure DevOps Services only, not Azure DevOps Server' 'Authentication is Microsoft Entra ID' 'The parameters are undocumented' \
+  'https://learn.microsoft.com/en-us/azure/devops/mcp-server/remote-mcp-server' 'A consumer with this slot and no provider gets no body operation' \
+  'cannot hold through this slot as a barrier'; do
+  m=$work/azure-no-statement.md
+  text=$(flat "$azure"); printf '%s\n' "${text//"$phrase"/}" > "$m"
+  check "mutation: the Azure DevOps template without '$phrase' fails" 'azure_statement_problems "$m" | grep -qF -- "$phrase"'
+done
+m=$work/azure-verified.md; sed 's/^- body-fidelity: unverified$/- body-fidelity: exact/' "$azure" > "$m"
+check "mutation: a declaration raised without a measurement fails" 'azure_declaration_problems "$m" | grep -q "body-fidelity is not unverified"'
+m=$work/azure-idem.md; sed 's/^- create-idempotence: none$/- create-idempotence: search-first/' "$azure" > "$m"
+check "mutation: create-idempotence claimed without a measurement fails" 'azure_declaration_problems "$m" | grep -q "create-idempotence is not none"'
+m=$work/azure-artifact.md; sed 's|^  \${TRACKER_MCP_PREFIX}core_list_projects .*|  ${TRACKER_MCP_PREFIX}wit_work_item {"action": "list_for_artifact", "project": "<container>"}|' "$azure" > "$m"
+check "mutation: an action of the local server that the page does not list fails" 'azure_tool_problems "$m" | grep -q "list_for_artifact"'
+m=$work/azure-tool.md; sed 's|^  \${TRACKER_MCP_PREFIX}core_list_projects .*|  ${TRACKER_MCP_PREFIX}core_get_identity_ids {"searchFilter": "<answer.project>"}|' "$azure" > "$m"
+check "mutation: a tool of the local server that the page does not list fails" 'azure_tool_problems "$m" | grep -q "core_get_identity_ids"'
+m=$work/azure-edit-comment.md; sed '0,/"action": "add", "project": "<container>", "workItemId": <number>, "text": "<body-file>"/s//"action": "update", "project": "<container>", "workItemId": <number>, "text": "<body-file>"/' "$azure" > "$m"
+check "mutation: a comment edited fails" 'azure_tool_problems "$m" | grep -q "a comment is never edited"'
+m=$work/azure-gh.md; sed 's|^  \$ scripts/spoolway/issue-body.sh read .*|  $ gh issue view <ref> --json body|' "$azure" > "$m"
+check "mutation: a gh step fails" 'azure_tool_problems "$m" | grep -q "a step runs gh"'
+m=$work/azure-no-guard.md; awk '/^## read-body$/ { on = 1 } /^## / && !/^## read-body$/ { on = 0 } !(on && /companion_env TRACKER_PROVIDER\)" \]$/)' "$azure" > "$m"
+check "mutation: a body entry with no provider check fails" 'azure_tool_problems "$m" | grep -q "read-body does not begin with the TRACKER_PROVIDER check"'
+m=$work/azure-whoami.md; awk '/^## whoami$/ { on = 1; print; print ""; print "- status: supported"; print "- call:"; print ""; print "  ```text"; print "  ${TRACKER_MCP_PREFIX}wit_work_item {\"action\": \"my\", \"project\": \"<container>\"}"; print "  ```"; print ""; print "- answer: the login"; next } /^## / { on = 0 } !on' "$azure" > "$m"
+check "mutation: whoami given a call that no documented tool serves fails the unsupported check" 'azure_unsupported_problems "$m" | grep -q "whoami is not unsupported"'
+
 # --- (b) No direct gh issue call in a prompt ---------------------------------------------------
 
 check "no lane prompt instructs a gh issue or issue gh api call" '[ -z "$(direct_issue_calls "$repo")" ]' "$(direct_issue_calls "$repo" | head -5)"

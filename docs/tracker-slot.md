@@ -645,6 +645,14 @@ companion ships the contract and the caller side.
 A lane (an `agent: claude` step) reaches the operations through a **slot file**: a Markdown file that
 maps each operation id to the call that performs it, usually a tool of an MCP server.
 
+**The slots the companion ships.** The default slot, the GitHub one, is written by the types. A slot
+for another tracker is a template under `claude-plugin/templates/tracker-slots/`, which a consumer
+copies once to `.spoolway/tracker-slots/<name>.md` and edits (see
+[extension-points.md](extension-points.md#tracker-slot)); `azure-devops-remote-mcp.md` is the one
+there for the remote Azure DevOps MCP server. A shipped slot passes the lint of
+`tests/tracker-slot-lint.sh`, and one that cannot say it measured a declaration declares it at its
+least verified value.
+
 A lane of another agent (`agent: pi`) shares its prompt with the Claude lanes, so it reads the same
 section of the prompt, and it may have no MCP tools. It then uses the default slot, which needs none,
 when `TRACKER_SLOT` is empty, and blocks, naming the operation id and the tool call it cannot make,

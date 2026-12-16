@@ -301,6 +301,20 @@ which maps every operation to the `gh` command the prompts always used. A slot o
 complements `docs/agents/issue-tracker.md` and `docs/agents/triage-labels.md` and replaces neither:
 those documents say what an operation means, the slot says which call performs it.
 
+A slot for a tracker other than GitHub is a template under `claude-plugin/templates/tracker-slots/`,
+copied once like the other templates: the consumer copies it to
+`.spoolway/tracker-slots/<name>.md`, edits it, owns it, and names it in `TRACKER_SLOT`. The types
+never write that file, and nothing updates the copy: `setup.sh bump` prints a diff when the template
+it was copied from changes, and `setup.sh detect` lists the copy as present or missing like any
+template (`setup apply` copies none of these, since a slot is the consumer's choice). The
+companion ships one: `azure-devops-remote-mcp.md`, for the
+[remote Azure DevOps MCP server](https://learn.microsoft.com/en-us/azure/devops/mcp-server/remote-mcp-server?view=azure-devops),
+which serves Azure DevOps Services only, authenticates with Microsoft Entra ID, and documents no
+parameters, so every argument it passes is marked unverified and every declaration stays at its least
+verified value until a consumer measures it. Its body operations go through `issue-body.sh` and a
+provider (`TRACKER_PROVIDER`): a consumer with that slot and no provider can edit no body. Its
+operations that no documented tool serves are `unsupported` in it.
+
 ## Pass-through frontmatter keys
 
 spoolway's own keys are listed by `spoolway task contract`. These are the companion's, which
