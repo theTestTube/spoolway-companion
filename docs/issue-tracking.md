@@ -34,16 +34,7 @@ for an item. A value that is not one is refused where it is used:
   be read, blocks the merge.
 - `materializing-bind.sh` and `feeding-back.sh` need one and refuse a task without it.
 
-Turn the hook on in `.spoolway/config.toml`:
-
-```toml
-[issue_tracking]
-hook = "github.sh"
-project_key = "owner/repo"   # the repository where pull requests open
-```
-
-A blank `hook` means no hook. The hook needs `gh` signed in on the machine that runs the
-dispatcher.
+## Turning the hook on
 
 Turn the hook on in `.spoolway/config.toml`:
 
