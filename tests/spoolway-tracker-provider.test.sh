@@ -616,6 +616,19 @@ check "merge: a 69 on list-citations closes nothing, naming the operation and TR
   '[ $rc -eq 0 ] && ! closed 3 && grep -q "list-citations" "$work/out" && grep -q "TRACKER_PROVIDER" "$work/out"' "$(mrep)"
 rm -f "$state"/fail.*
 
+# state-mapping unverified: a close under completed goes ahead, one under not planned is refused.
+reset_state
+add_item 11 OPEN "spoolway:in-progress" "$met"
+set_declarations '{"state-mapping":"unverified"}'
+modcall "tracker_close_issue $U/11 'not planned' '' 'spoolway:in-progress'; echo \"rc=\$? \$tracker_close_error\""
+check "close, state-mapping unverified: a close under not planned is refused, naming the declaration, with nothing closed" \
+  'grep -q "^rc=1 .*state-mapping of TRACKER_PROVIDER is unverified" "$work/out" && [ "$(item_field 11 .state)" = OPEN ]' "$(said)"
+modcall "tracker_close_issue $U/11 completed '' 'spoolway:in-progress'; echo \"rc=\$?\""
+check "close, state-mapping unverified: a close under completed goes ahead, and the declaration is named" \
+  'grep -q "^rc=0" "$work/out" && [ "$(item_field 11 .state)" = CLOSED ] && grep -q "state-mapping is unverified" "$work/err"' "$(said)"
+modcall "tracker_close_issue $U/11 'wont fix' '' ''; echo \"rc=\$? \$tracker_close_error\""
+check "close: a reason that is neither completed nor not planned is refused" 'grep -q "^rc=1 the reason" "$work/out"' "$(said)"
+
 check "merge: gh was never asked an issue route" 'no_gh_issue' "$(cat "$GH_ILLEGAL")"
 
 # --- findings.sh and run-report.sh --------------------------------------------------------------
@@ -689,8 +702,8 @@ make_ftask report
 fblock "has evidence" "scripts/x.sh:3" > "$fscratch/findings.md"
 add_item 60 OPEN "" "not a digest"
 frun findings.sh write
-check "findings: a tracker with no open digest exits 3 and writes nothing" \
-  '[ $rc -eq 0 ]' "$(said)"
+check "findings: an item whose title is not a digest's is no digest: it gets no comment" \
+  '[ $rc -eq 0 ] && [ "$(item_field 60 ".comments | length")" = 0 ] && [ "$(item_field 50 ".comments | length")" = 1 ]' "$(said)"
 reset_state
 add_item 60 OPEN "" "not a digest"
 make_ftask report

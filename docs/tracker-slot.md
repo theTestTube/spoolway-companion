@@ -810,6 +810,12 @@ value is a failure of the read, never a guess. A close whose reason the tracker 
 A caller with `unverified` reads a missing reason as "closed without a reason", never as completed,
 and names the declaration. A step that needs a reason to close fails.
 
+`tracker_close_issue` applies this as follows: with `unverified`, a close under `completed` goes
+ahead, because the worst a provider can do with it is record the item closed without a reason, and
+the `read-state` that ends the sequence still has to read `CLOSED`; a close under `not planned` is
+refused with nothing closed, because the provider may record it as completed. Either way the note
+names the declaration. Any other reason is refused whatever the declaration.
+
 ### 6. Idempotent create
 
 `create-item` is run again after a failure the caller could not read the outcome of. The
