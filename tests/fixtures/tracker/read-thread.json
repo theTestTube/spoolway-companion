@@ -1,0 +1,10 @@
+{
+  "command": [
+    "<provider>",
+    "read-thread",
+    "https://tracker.test/org/project/_workitems/edit/7"
+  ],
+  "exit": 0,
+  "stdout": "{\"url\":\"https://tracker.test/org/project/_workitems/edit/7\",\"number\":7,\"title\":\"Weekly digest 2026-W50\",\"state\":\"OPEN\",\"stateReason\":null,\"labels\":[{\"name\":\"run-report\"}],\"body\":\"Origin, from the weekly digest:\\n- https://tracker.test/org/project/_workitems/edit/3\\n\",\"createdAt\":\"2026-12-07T08:00:00Z\",\"updatedAt\":\"2026-12-09T10:30:00Z\",\"author\":{\"login\":\"build-bot\"},\"authorAssociation\":\"MEMBER\",\"comments\":[{\"url\":\"https://tracker.test/org/project/_workitems/edit/7#comment-11\",\"author\":{\"login\":\"maria\"},\"authorAssociation\":\"COLLABORATOR\",\"body\":\"Seen again.\\n<!-- spoolway-findings: run-12 -->\",\"createdAt\":\"2026-12-08T09:00:00Z\"}]}\n",
+  "stderr": ""
+}

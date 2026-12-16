@@ -1,0 +1,9 @@
+{
+  "command": [
+    "<provider>",
+    "capabilities"
+  ],
+  "exit": 0,
+  "stdout": "{\"contract\":1,\"unsupported\":[\"link-item-to-code\"],\"declarations\":{\"body-fidelity\":\"exact\",\"marker-survival\":\"verified\",\"citation-discovery\":\"verified\",\"author-association\":\"verified\",\"state-mapping\":\"verified\",\"create-idempotence\":\"search-first\"},\"notes\":\"A fake tracker: the suites choose the declarations.\"}\n",
+  "stderr": ""
+}

@@ -1,0 +1,11 @@
+{
+  "command": [
+    "<provider>",
+    "comment",
+    "https://tracker.test/org/project/_workitems/edit/7",
+    "/path/to/body-file"
+  ],
+  "exit": 0,
+  "stdout": "{\"url\":\"https://tracker.test/org/project/_workitems/edit/7#comment-12\"}\n",
+  "stderr": ""
+}

@@ -1,0 +1,10 @@
+{
+  "command": [
+    "<provider>",
+    "item-exists",
+    "https://tracker.test/org/project/_workitems/edit/7"
+  ],
+  "exit": 0,
+  "stdout": "{\"exists\":true}\n",
+  "stderr": ""
+}

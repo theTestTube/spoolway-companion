@@ -1,0 +1,12 @@
+{
+  "command": [
+    "<provider>",
+    "link-items",
+    "child-of",
+    "https://tracker.test/org/project/_workitems/edit/7",
+    "https://tracker.test/org/project/_workitems/edit/3"
+  ],
+  "exit": 0,
+  "stdout": "",
+  "stderr": ""
+}

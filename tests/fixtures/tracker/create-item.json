@@ -1,0 +1,14 @@
+{
+  "command": [
+    "<provider>",
+    "create-item",
+    "org/project",
+    "A title",
+    "/path/to/body-file",
+    "--label",
+    "run-report"
+  ],
+  "exit": 0,
+  "stdout": "{\"url\":\"https://tracker.test/org/project/_workitems/edit/9\",\"number\":9,\"created\":true}\n",
+  "stderr": ""
+}

@@ -70,16 +70,263 @@ open_pull_request() {
   (cd "$1" && gh pr list --head "$2" --state open --json url --jq '.[0].url // empty')
 }
 
-# run_report_repo: the `owner/repo` a run report is filed in and read from. `RUN_REPORT_REPO` when
-# set, in the environment or in `.spoolway/companion.env`, else the run's own repository, resolved at run time: `gh` reads it from the directory it runs
-# in, `SPOOLWAY_REPO` when the run names one. No repository is named here. When it resolves to
-# nothing it says so on stderr and fails, so a caller never files or reads under an empty name.
+# --- The tracker seam ---------------------------------------------------------------------------
+# What every step needs to reach the issue tracker, kept here because lib.sh's own `issue_url`,
+# `issue_repo` and `run_report_repo` need it, and because a script that reads only the container, a
+# state or an item's existence (`materializing-backing.sh`, `materializing-bind.sh`,
+# `materializing-drafts.sh`) sources nothing but lib.sh. It is the first half of the tracker module;
+# tracker.sh, which sources this file when it is not loaded, is the rest. With `TRACKER_PROVIDER`
+# unset (the environment first, then `.spoolway/companion.env`) the tracker is GitHub through
+# `gh`; with it set, each function calls the consumer's provider command as the shell seam of
+# docs/tracker-slot.md says: `<provider> <operation-id> <args...>`, from the root of the checkout,
+# with no stdin. A caller never branches on which. What a function reports besides its status it
+# leaves in a global it names (`tracker_error`, `tracker_out`, ...), so a caller calls it plain,
+# never inside `$( )`.
+
+tracker_error= tracker_out=
+tracker_item_state= tracker_item_reason= tracker_declared= tracker_needed=
+tracker_ref_url= tracker_ref_container= tracker_ref_owner= tracker_ref_number=
+_tracker_caps=${_tracker_caps-}
+_tracker_caps_for=${_tracker_caps_for-}
+_tracker_noted=${_tracker_noted-}
+
+# _tracker_call <operation id> <args...>: runs the provider and leaves its stdout in `tracker_out`
+# and its stderr in `tracker_error`. Returns 0 when the provider did; 69 when it does not support
+# the operation, with `tracker_error` naming the operation and TRACKER_PROVIDER; 1 when the command
+# cannot run (126, 127) or `jq` is missing, with an `ENVIRONMENT:` line; the provider's own status
+# otherwise. The provider has no stdin, so it cannot eat the input of a caller's loop.
+_tracker_call() {
+  local provider root err rc=0 first
+  provider=$(companion_env TRACKER_PROVIDER)
+  tracker_out= tracker_error=
+  if ! command -v jq > /dev/null; then
+    tracker_error="ENVIRONMENT: jq is not on PATH; the answers of TRACKER_PROVIDER cannot be read"
+    return 1
+  fi
+  root=$(git rev-parse --show-toplevel 2> /dev/null || pwd)
+  err=$(mktemp) || { tracker_error="ENVIRONMENT: a temporary file could not be created"; return 1; }
+  tracker_out=$(cd "$root" && bash -c "$provider \"\$@\"" tracker-provider "$@" < /dev/null 2> "$err") || rc=$?
+  tracker_error=$(cat "$err")
+  rm -f "$err"
+  first=${tracker_error%%$'\n'*}
+  case $rc in
+    0) return 0 ;;
+    69) tracker_error="TRACKER_PROVIDER does not support the operation \`$1\`${first:+: $first}"; return 69 ;;
+    126 | 127) tracker_error="ENVIRONMENT: TRACKER_PROVIDER names a command that cannot run${first:+: $first}"; return 1 ;;
+  esac
+  [ -n "$tracker_error" ] || tracker_error="TRACKER_PROVIDER failed the operation \`$1\` (exit $rc)"
+  return "$rc"
+}
+
+# _tracker_note <key> <text>: one line on stderr, once per process for each key.
+_tracker_note() {
+  case "$_tracker_noted" in *"|$1|"*) return 0 ;; esac
+  _tracker_noted="$_tracker_noted|$1|"
+  echo "tracker: $2" >&2
+}
+
+# _tracker_declare <name>: sets `tracker_declared` to the provider's value of one declaration of
+# `capabilities`, read once per process. A declaration it does not make, or an unknown value, is
+# the least verified one (`unverified`; `none` for `create-idempotence`). It leaves `tracker_out`
+# and `tracker_error` as they were.
+_tracker_declare() {
+  local name=$1 provider least=unverified saved_out saved_error
+  [ "$name" != create-idempotence ] || least=none
+  provider=$(companion_env TRACKER_PROVIDER)
+  if [ "$_tracker_caps_for" != "$provider" ]; then
+    saved_out=$tracker_out saved_error=$tracker_error
+    if _tracker_call capabilities && jq -e 'type == "object"' > /dev/null 2>&1 <<< "$tracker_out"; then
+      _tracker_caps=$tracker_out
+    else
+      _tracker_caps='{}'
+    fi
+    _tracker_caps_for=$provider
+    tracker_out=$saved_out tracker_error=$saved_error
+  fi
+  tracker_declared=$(jq -r --arg n "$name" --arg d "$least" '(.declarations[$n] // $d) | tostring' <<< "$_tracker_caps")
+  case "$name:$tracker_declared" in
+    body-fidelity:exact | body-fidelity:normalised | marker-survival:verified | citation-discovery:verified \
+      | author-association:verified | state-mapping:verified | create-idempotence:keyed | create-idempotence:search-first) ;;
+    *) tracker_declared=$least ;;
+  esac
+}
+
+# _tracker_abs <path>: the path as an absolute one, since the provider does not run in the caller's
+# directory.
+_tracker_abs() { case $1 in /*) printf '%s\n' "$1" ;; *) printf '%s/%s\n' "$PWD" "$1" ;; esac; }
+
+# _tracker_ref <issue> <repo>: sets `_tracker_ref_text` to the reference of an issue the way a
+# caller names it: a URL as it is, a bare number with its repository as `<repo>#<number>`. Fails,
+# with `tracker_error`, for a bare number with no repository: it names no item.
+_tracker_ref() {
+  case $1 in
+    '' | *[!0-9]*) _tracker_ref_text=$1 ;;
+    *)
+      if [ -z "$2" ]; then
+        tracker_error="the issue \`$1\` names no item without its repository"
+        return 1
+      fi
+      _tracker_ref_text=$2#$1 ;;
+  esac
+}
+
+# tracker_require <tool>...: succeeds when the tools the tracker needs for a step are on PATH.
+# `gh` is asked of a tracker that is GitHub only: with a provider it is the provider's business,
+# and `jq`, which reads the provider's answers, is asked instead. On failure sets `tracker_needed`
+# to the tools it asked for, joined by " and ".
+tracker_require() {
+  local tool provider need=' '
+  provider=$(companion_env TRACKER_PROVIDER)
+  for tool in "$@"; do
+    [ -z "$provider" ] || [ "$tool" != gh ] || continue
+    case "$need" in *" $tool "*) ;; *) need="$need$tool " ;; esac
+  done
+  if [ -n "$provider" ]; then
+    case "$need" in *" jq "*) ;; *) need="${need}jq " ;; esac
+  fi
+  need=${need# }
+  need=${need% }
+  tracker_needed=${need// / and }
+  for tool in $need; do
+    command -v "$tool" > /dev/null || return 1
+  done
+}
+
+# tracker_parse_ref <text>: reads a reference to an item. Returns 0 when it is one, setting
+# `tracker_ref_url` (its canonical URL), `tracker_ref_container`, `tracker_ref_owner` and
+# `tracker_ref_number`; 1 when it is not, all four empty; 2 when a provider could not answer, with
+# `tracker_error`. Syntactic: it needs no network. For GitHub a reference is the URL of an issue or
+# `<owner>/<repo>#<number>`; a provider's `parse-ref` says what it is for another tracker. It sets
+# globals, so a caller calls it plain, not inside `$( )`.
+tracker_parse_ref() {
+  tracker_ref_url= tracker_ref_container= tracker_ref_owner= tracker_ref_number= tracker_error=
+  local valid
+  if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
+    _tracker_call parse-ref "$1" || return 2
+    valid=$(jq -r '.valid' <<< "$tracker_out" 2> /dev/null) || valid=
+    [ "$valid" = true ] || [ "$valid" = false ] || { tracker_error="TRACKER_PROVIDER answered \`parse-ref\` with no \`valid\`"; return 2; }
+    [ "$valid" = true ] || return 1
+    tracker_ref_url=$(jq -r '.url // empty' <<< "$tracker_out")
+    tracker_ref_container=$(jq -r '.container // empty' <<< "$tracker_out")
+    tracker_ref_owner=$(jq -r '.owner // empty' <<< "$tracker_out")
+    tracker_ref_number=$(jq -r '.number // empty' <<< "$tracker_out")
+    if [ -z "$tracker_ref_url" ] || [ -z "$tracker_ref_number" ]; then
+      tracker_ref_url= tracker_ref_container= tracker_ref_owner= tracker_ref_number=
+      tracker_error="TRACKER_PROVIDER answered \`parse-ref\` as valid without a url and a number"
+      return 2
+    fi
+    return 0
+  fi
+  if [[ $1 =~ ^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/issues/([0-9]+)$ ]]; then
+    tracker_ref_url=$1
+  elif [[ $1 =~ ^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([0-9]+)$ ]]; then
+    tracker_ref_url=https://github.com/${BASH_REMATCH[1]}/${BASH_REMATCH[2]}/issues/${BASH_REMATCH[3]}
+  else
+    return 1
+  fi
+  tracker_ref_owner=${BASH_REMATCH[1]}
+  tracker_ref_container=${BASH_REMATCH[1]}/${BASH_REMATCH[2]}
+  tracker_ref_number=${BASH_REMATCH[3]}
+}
+
+# tracker_resolve_container <dir>: prints the container of the run, the repository the checkout
+# <dir> names for GitHub (`gh` reads it from <dir>) and whatever the provider's `resolve-container`
+# answers for another tracker. Fails with nothing on stdout when it cannot be told; what `gh` or the
+# provider said is on stderr, so a caller that shows it redirects stderr itself, and a caller in
+# `$( )` still sees it.
+tracker_resolve_container() {
+  local out dir
+  tracker_error=
+  if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
+    dir=$(cd "$1" 2> /dev/null && pwd) || { echo "no such directory: $1" >&2; return 1; }
+    _tracker_call resolve-container "$dir" || { printf '%s\n' "$tracker_error" >&2; return 1; }
+    out=$(jq -r '.container // empty' <<< "$tracker_out" 2> /dev/null) || out=
+    if [ -z "$out" ]; then
+      tracker_error="TRACKER_PROVIDER answered \`resolve-container\` with no container"
+      printf '%s\n' "$tracker_error" >&2
+      return 1
+    fi
+    printf '%s\n' "$out"
+    return 0
+  fi
+  out=$(cd "$1" && gh repo view --json nameWithOwner --jq .nameWithOwner) && [ -n "$out" ] || return 1
+  printf '%s\n' "$out"
+}
+
+# tracker_project_name <container> <dir>: how the project's repository is named in a `repos` list.
+# For GitHub the repository's own name, the last part of its container. A provider's container
+# names no repository (an Azure DevOps project is not one), so the name is the checkout's: that of
+# its `origin` remote, else its directory's.
+tracker_project_name() {
+  local url name
+  if [ -z "$(companion_env TRACKER_PROVIDER)" ]; then
+    printf '%s\n' "${1##*/}"
+    return 0
+  fi
+  url=$(git -C "$2" remote get-url origin 2> /dev/null || true)
+  name=${url%/}
+  name=${name##*/}
+  name=${name##*:}
+  name=${name%.git}
+  [ -n "$name" ] || name=$(basename "$(git -C "$2" rev-parse --show-toplevel 2> /dev/null || (cd "$2" && pwd))")
+  printf '%s\n' "$name"
+}
+
+# tracker_read_state <ref> [<jq filter>]: the state of an item. Returns 0, setting
+# `tracker_item_state` (`OPEN` or `CLOSED`; empty when `gh` answered none) and `tracker_item_reason`
+# (`COMPLETED`, `NOT_PLANNED`, `REOPENED` or empty); 1, with `tracker_error`, when it cannot be read
+# or a provider's state is neither of the two values. The filter is `gh`'s and the default is
+# `.state // empty`; a provider's answer is not filtered.
+tracker_read_state() {
+  local filter="${2:-.state // empty}" out err
+  tracker_item_state= tracker_item_reason= tracker_error=
+  if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
+    _tracker_call read-state "$1" || return 1
+    out=$(jq -r '.state // ""' <<< "$tracker_out" 2> /dev/null) || out=
+    case $out in
+      OPEN | CLOSED) ;;
+      *) tracker_error="TRACKER_PROVIDER answered \`read-state\` with the state \`$out\`, neither OPEN nor CLOSED"; return 1 ;;
+    esac
+    tracker_item_state=$out
+    tracker_item_reason=$(jq -r '.stateReason // ""' <<< "$tracker_out" 2> /dev/null || true)
+    _tracker_declare state-mapping
+    [ "$tracker_declared" = verified ] \
+      || _tracker_note state-mapping "state-mapping of TRACKER_PROVIDER is $tracker_declared: a missing reason reads as closed without one, never as completed"
+    return 0
+  fi
+  err=$(mktemp)
+  if ! out=$(gh issue view "$1" --json state --jq "$filter" < /dev/null 2> "$err"); then
+    tracker_error=$(cat "$err")
+    rm -f "$err"
+    return 1
+  fi
+  rm -f "$err"
+  tracker_item_state=$out
+}
+
+# tracker_item_exists <container> <number>: succeeds when the tracker answers for the item.
+tracker_item_exists() {
+  tracker_error=
+  if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
+    _tracker_call item-exists "$1#$2" || return 1
+    [ "$(jq -r '.exists' <<< "$tracker_out" 2> /dev/null)" = true ]
+    return
+  fi
+  gh issue view "$2" -R "$1" --json number --jq .number > /dev/null 2>&1
+}
+
+# run_report_repo: the container a run report is filed in and read from, `owner/repo` for GitHub.
+# `RUN_REPORT_REPO` when set, in the environment or in `.spoolway/companion.env`, else the run's
+# own, resolved at run time through the tracker module (`tracker_resolve_container`): `gh` reads it
+# from the directory it runs in, `SPOOLWAY_REPO` when the run names one, and a provider says its
+# own. No repository is named here. When it resolves to nothing it says so on stderr and fails, so a
+# caller never files or reads under an empty name.
 run_report_repo() {
   local repo
   repo=$(companion_env RUN_REPORT_REPO)
   if [ -n "$repo" ]; then echo "$repo"; return; fi
-  repo=$(cd "${SPOOLWAY_REPO:-.}" && gh repo view --json nameWithOwner --jq .nameWithOwner) && [ -n "$repo" ] || {
-    echo "run_report_repo: cannot tell which repository the run reports to: set RUN_REPORT_REPO or run inside a GitHub checkout gh can read" >&2
+  repo=$(tracker_resolve_container "${SPOOLWAY_REPO:-.}") && [ -n "$repo" ] || {
+    echo "run_report_repo: cannot tell which repository the run reports to: set RUN_REPORT_REPO or run inside a checkout the tracker can read" >&2
     return 1
   }
   echo "$repo"
@@ -317,13 +564,28 @@ task_scratch() {
   echo "$home/scratch/$id"
 }
 
-# issue_url <text>: succeeds when the text is the URL of one GitHub issue and nothing else.
+# issue_url <text>: succeeds when the text is the URL of one issue and nothing else: a GitHub issue
+# for GitHub, an item of the tracker a provider serves (`TRACKER_PROVIDER`) when one is set, which
+# says so by its canonical URL being the text.
 issue_url() {
+  if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
+      tracker_parse_ref "$1" || { [ "$?" != 2 ] || printf '%s\n' "$tracker_error" >&2; return 1; }
+    [ "$tracker_ref_url" = "$1" ]
+    return
+  fi
   printf '%s\n' "$1" | grep -Eq '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[0-9]+$'
 }
 
-# issue_repo <issue-url>: its `owner/repo`.
-issue_repo() { printf '%s\n' "$1" | sed -E 's#^https://github\.com/([^/]+/[^/]+)/issues/[0-9]+$#\1#'; }
+# issue_repo <issue-url>: its container, `owner/repo` for GitHub. Nothing and a failure when a
+# provider does not take the text for an item.
+issue_repo() {
+  if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
+      tracker_parse_ref "$1" || { [ "$?" != 2 ] || printf '%s\n' "$tracker_error" >&2; return 1; }
+    printf '%s\n' "$tracker_ref_container"
+    return
+  fi
+  printf '%s\n' "$1" | sed -E 's#^https://github\.com/([^/]+/[^/]+)/issues/[0-9]+$#\1#'
+}
 
 # branch_base <root> <task-file>: the commit the task's branch left its base at. Candidates
 # are the `base_commit` spoolway writes into the task document when it cuts the worktree, while it
