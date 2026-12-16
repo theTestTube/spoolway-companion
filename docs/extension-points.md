@@ -339,8 +339,12 @@ listed and the subset no longer names is deleted.
 
 Nothing is pulled in for you: a pipeline's prompts, its task template and every shipped script its
 steps run (`lib.sh` always, then `ci.sh`, `collect.sh`, `dod.sh`, `pins.sh`, `run-report.sh`,
-`feeding-back.sh`, `findings.sh` as the steps name them) must each be listed. `spoolway pipeline
-check` reports a step whose script or prompt is missing. Without the file, every path is taken.
+`feeding-back.sh`, `findings.sh` as the steps name them) must each be listed. So must the helper
+scripts those call: `tracker.sh` for `merge.sh`, `findings.sh`, `run-report.sh`, `dod.sh`,
+`feeding-back.sh` and `issue-body.sh`, and `issue-body.sh` for the lanes that read or write an issue
+body. A script that sources `tracker.sh` and finds it missing stops, naming the file and this
+file; the `materializing-*` scripts need only `lib.sh`, which carries the part of the tracker
+module they use. `spoolway pipeline check` reports a step whose script or prompt is missing. Without the file, every path is taken.
 The file is the consumer's: `types.sh` never writes it. The setup skill writes it when it is
 missing, and on a bump or `apply` it appends every path the consumer's pipelines make it take and
 the file lacks (the shipped helper scripts a later revision added), keeping the file's own lines

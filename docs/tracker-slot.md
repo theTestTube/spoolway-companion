@@ -148,7 +148,9 @@ Whether the tracker answers for an item.
 
 - **Inputs**: `<ref>`.
 - **Output**: `exists`.
-- **Failure**: the tracker could not be asked. An answer of `false` is not a failure.
+- **Failure**: the tracker could not be asked. An answer of `false` is not a failure, and a caller
+  never reads a failure as `false`: `materializing-backing.sh` fails its step on one instead of
+  dropping the candidate.
 - **Used by**: `materializing-backing.sh`. `materializing-bind.sh` reads the state instead, which
   answers existence too.
 - **Shell**: `<provider> item-exists <ref>`
@@ -558,7 +560,7 @@ them say what each declaration holds, and the last section what a caller does wi
 ## The shell seam
 
 `TRACKER_PROVIDER` in `.spoolway/companion.env` names the provider, a command, like `PAGES_GATE`. The
-tracker module (`tracker.sh`, and `issue-body.sh` and `dod.sh` through it) calls
+tracker module calls
 
 ```text
 <provider> <operation-id> <args...>
@@ -571,8 +573,17 @@ a relative path in it is relative to that root. Operation arguments reach the pr
 words and arrive intact. A file argument is an absolute path, since the command does not run in the
 caller's directory.
 
+**Where the module lives.** The seam (the provider call, the declarations and the reads every script
+needs: `tracker_require`, `tracker_parse_ref`, `tracker_resolve_container`, `tracker_read_state`,
+`tracker_item_exists`) is in `lib.sh`, so the scripts that source only `lib.sh` (the
+`materializing-*` scripts, `issue_url`, `issue_repo`, `run_report_repo`) reach it. The rest of the
+operations is in `tracker.sh`, which sources `lib.sh` when its caller has not; `issue-body.sh` and
+`dod.sh` call it, and `lib.sh` never sources `tracker.sh`. A subset names both files
+([extension-points.md](extension-points.md)).
+
 **Unset or empty**: the tracker is GitHub through `gh`, no provider runs, and every `gh` command line
-is the one the module issues without this seam.
+is the one the module issues without this seam. `gh` is a requirement of the scripts only where it
+is used: with a provider set, a script asks for `jq` and not for `gh`.
 
 **Answers.** A read answers JSON on stdout, in the field names and values `gh --json` uses
 (`state` `OPEN` or `CLOSED`, `stateReason` `COMPLETED` or `NOT_PLANNED`, `labels[].name`, `body`,
@@ -751,8 +762,9 @@ declaration in its output.
 
 The declaration covers the marker only. The text of a comment is not promised to read back equal, so
 a caller never finds its earlier comment by comparing a whole body. `close_run_reports` of `merge.sh`
-does so today (`any(.comments[]?; .body == $c)`, the "partly corrected" comment); with a provider it
-must carry a marker in that comment and look for the marker.
+does so today (`any(.comments[]?; .body == $c)`, the "partly corrected" comment); with a provider
+the comment carries the line `<!-- spoolway-partly-corrected: <ticket URL> -->` after its text and
+the caller looks for that line (`tracker_comment_once`).
 
 ### 3. The citation timeline
 
