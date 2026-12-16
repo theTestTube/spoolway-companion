@@ -6,12 +6,13 @@ with what it assumes of the consumer. A consumer that fills them in from this pa
 none of the companion's scripts.
 
 Related pages: [multi-repo.md](multi-repo.md) (the `extra-*` steps and `repos`),
-[issue-tracking.md](issue-tracking.md) (the `github.sh` hook) and [setup.md](setup.md) (the setup
+[issue-tracking.md](issue-tracking.md) (the `github.sh` hook), [tracker-slot.md](tracker-slot.md)
+(the contract an issue tracker other than GitHub implements) and [setup.md](setup.md) (the setup
 skill that writes the consumer side).
 
-## The three-tier rule
+## The four-form rule
 
-Every consumer-specific thing takes one of three forms, and only these three:
+Every consumer-specific thing takes one of four forms, and only these four:
 
 1. **A behaviour is a step with a neutral name that calls a consumer script of the same name.**
    The pipeline says *when* (`checks` after `implement`, `extra-handover` before `handover`); the
@@ -25,6 +26,12 @@ Every consumer-specific thing takes one of three forms, and only these three:
 3. **A per-consumer value is one `KEY=value` line in `.spoolway/companion.env`**, and an
    environment variable of the same name wins. This is for values that are the same for every
    task of the project: where reports go, where pages live.
+4. **A tracker operation is served by a slot.** The pipelines read and change issues through a fixed
+   set of neutral operations, each with a stable id ([tracker-slot.md](tracker-slot.md)). An
+   implementation of the contract serves them: a Markdown slot file that maps every operation id to
+   a call, for the lanes, and a provider command, for the shell steps. Choosing the implementation
+   is form 3, three keys of `.spoolway/companion.env`; the form is the contract behind them, which
+   several implementations fill. With none of the keys set, the tracker is GitHub through `gh`.
 
 ## `.spoolway/companion.env`
 
@@ -39,7 +46,11 @@ How the shipped `lib.sh` reads a key (`companion_env <KEY> [<default>]`):
   surrounding single or double quotes. Quote a value whose trailing blank matters.
 - The file is read with `grep` and never sourced: nothing in it runs, and nothing is expanded
   (`$HOME` stays the four characters `$HOME`). A consumer's own script may expand a value it reads.
-- `COMPANION_ENV_FILE` names another file than `<checkout root>/.spoolway/companion.env`.
+- `COMPANION_ENV_FILE` names another file than `<checkout root>/.spoolway/companion.env`. It
+  **replaces** the tracked file: `companion_env` opens the one file and never reads the other, so
+  a key left out of the named file is unset whatever the tracked file says. The named file must hold
+  every key the machine needs, the tracked ones copied in. The variable itself is read from the
+  environment only, never from a `COMPANION_ENV_FILE=` line of either file.
 - With neither variable nor line, the caller's default is used, or nothing. What "nothing" means
   is the key's own, in the table below: some steps pass at once, some fall back to the run's own
   repository, none falls back to a repository or path the companion names.
@@ -67,8 +78,17 @@ is not denied writes while the install is ahead. Any other value, or none, denie
 | `RUN_REPORT_REPO` | `run-report.sh`, the Feeding-back intake (through `run-report.sh repo`) | the report repository, named `[HOST/]OWNER/REPO` as `gh --repo` takes it (a name, not a path or a URL), that run reports are filed in and read from | the run repository, as `gh` reads it from the checkout (`SPOOLWAY_REPO` when set); the step fails when `gh` cannot tell |
 | `FINDINGS_REPO` | `findings.sh` | the repository, named `[HOST/]OWNER/REPO` as above, that holds the open "Weekly digest" issue | the run repository, as above; the step refuses when `gh` cannot tell |
 | `DEVELOPING_PIPELINE` | `materializing-drafts.sh` | the consumer's name for the Developing pipeline it takes in `.spoolway/types.subset`; a draft whose `pipeline:` is another name is refused | `developing` |
+| `TRACKER_SLOT` | the lane prompts, per the slot contract | the Markdown file that maps each tracker operation to a call ([Tracker slot](#tracker-slot)), a path relative to the root or absolute | GitHub through `gh` |
+| `TRACKER_MCP_PREFIX` | the lane prompts, through the slot file | the prefix of the tool names of the installed MCP server, written `${TRACKER_MCP_PREFIX}` in the slot file and never in it as a value | no prefix; a slot entry that needs one blocks the lane |
+| `TRACKER_PROVIDER` | `tracker.sh`, per the slot contract | the command that serves the tracker operations to the shell steps, called `<command> <operation-id> <args...>` like `PAGES_GATE` | GitHub through `gh` |
 
 The `PAGES_*` keys other than `PAGES_DIR` matter only once `PAGES_DIR` is set.
+
+The three `TRACKER_*` keys are two seams: `TRACKER_SLOT` with `TRACKER_MCP_PREFIX` serves the lanes,
+`TRACKER_PROVIDER` the shell steps. Each is chosen on its own, and one left unset stays on GitHub,
+so a consumer on another tracker sets both. They are often private (a path outside the repository,
+the prefix of a server installed on one machine): put them in the file `COMPANION_ENV_FILE` names,
+which holds every key of the machine (see above), not in the tracked file.
 
 `CI_WAIT_SECONDS` (default 2100) and `CI_POLL_SECONDS` (default 30) tune the `ci` step's wait. They
 are read from the environment only, not from `companion.env`; keep the `ci` step's `timeout:` above
@@ -266,6 +286,15 @@ line per page:
 
 The prompts' page-writing text runs only when `PAGES_DIR` is set; without it no lane writes a
 page. A page write path such as llm-wiki is an optional dependency.
+
+### Tracker slot
+
+The issues a pipeline reads and changes are reached through neutral operations, and a tracker other
+than GitHub implements them in two places: a slot file for the lanes (`TRACKER_SLOT`,
+`TRACKER_MCP_PREFIX`) and a provider command for the shell steps (`TRACKER_PROVIDER`). The operation
+ids, what each takes and answers, the calling convention and exit statuses of a provider, the
+format of a slot file and the open problems an implementation must declare instead of assuming are
+all in [tracker-slot.md](tracker-slot.md). Pull requests and CI are outside it.
 
 ## Pass-through frontmatter keys
 
