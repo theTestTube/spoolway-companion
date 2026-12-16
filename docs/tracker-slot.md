@@ -133,7 +133,8 @@ The identity the tracker records the provider's writes under.
 
 - **Inputs**: none.
 - **Output**: `login`, the same string a comment written by this identity carries as `author.login`
-  in `read-thread` and `list-comments`. Callers compare the two to find what they posted.
+  in `read-thread` and `list-comments`: one line of text, in whatever form the tracker has (an
+  address is one). Callers compare the two to find what they posted, and never build a filter from it.
 - **Failure**: the identity cannot be told.
 - **Used by**: `feeding-back.sh` (`me_login`).
 - **Shell**: `<provider> whoami`
@@ -204,7 +205,9 @@ The whole item as a lane reads it and as `tracker_origin_urls` parses it.
   - `author` (an object with `login`) and `authorAssociation`, those of the item's author;
   - `comments`, oldest first, every one of them, each with `url`, `author` (`login`),
     `authorAssociation`, `body` and `createdAt`. A comment with no address of its own carries the
-    item's URL.
+    item's URL, and one that has its own is its item's canonical URL, then `#` and a fragment of
+    letters, digits and `_.=-`: that is what a script takes for "a comment URL" when a lane cites one
+    as a source (`feeding-back.sh`), whatever the tracker.
   - `authorAssociation` is `OWNER`, `MEMBER` or `COLLABORATOR` for an author the provider has
     verified to be part of the team that may write in the container, and `NONE` for one it has
     verified not to be. When it cannot tell it is `null`, which callers treat as not the team (open
@@ -383,8 +386,12 @@ How many items are children of an item.
 - **Inputs**: `<container>`, `<title>`, `<body-file>`, `--label <label>` any number of times, and
   optionally `--marker <text>`: a string the body contains, which makes the create idempotent. With
   it, an item of the container that already carries the marker is not created again (open problem 6).
-- **Output**: `url` and `number` of the item, and `created`: `true` when it was created, `false`
-  when the marker found an earlier one and nothing was written.
+- **Output**: `url` and `number` of the item, and `created`, a JSON boolean: `true` when it was
+  created, `false` when the marker found an earlier one and nothing was written. An answer with no
+  boolean `created` is a failure for the caller, which does not read it as `true`. The marker is a
+  string that names what is created (one run report, one routed group of one run), never a text the
+  other items of a run share; the module gives a body that does not hold it a last line `<!--
+  <marker> -->` before it reaches the provider.
 - **Failure**: refused, a label the tracker lacks included; the provider creates none. A caller that
   gets no answer does not assume the item was not created.
 - **Used by**: `feeding-back.sh` (`apply` opens each routed item; `rotate` opens the next digest),
@@ -420,7 +427,7 @@ How many items are children of an item.
   - `--state open|closed|all` (default `open`)
   - `--label <label>`, any number of times; an item must carry all of them
   - `--created-since <YYYY-MM-DD>`, items created on or after that day, UTC
-  - `--limit <n>` (default 30)
+  - `--limit <n>` (default 30; a caller that must see every item passes its own, 100 or 1000)
   - `--with-body`, to include each item's `body`
 - **Output**: a list of items, newest created first, at most `--limit`. An item has `number`, `url`,
   `title`, `state`, `stateReason`, `labels`, `createdAt` and `updatedAt`, and `body` with
@@ -794,7 +801,9 @@ which the declaration then covers. `unverified` otherwise.
 
 A caller with `unverified` takes "no comment carries the marker" to mean "cannot tell", relies on its
 own record of what it posted (the files a step keeps in the task's scratch space), and names the
-declaration in its output.
+declaration in its output. A reply a person would see twice (the
+closing reply of `feeding-back.sh`) is recorded before it is attempted, so a retry after a refused
+close closes without it rather than posting it again.
 
 The declaration covers the marker only. The text of a comment is not promised to read back equal, so
 a caller never finds its earlier comment by comparing a whole body. `close_run_reports` of `merge.sh`
@@ -815,7 +824,8 @@ answers 69.
 
 A caller with `unverified` or a 69 closes nothing on what `list-citations` answered, the closing
 safety net and the closing of participant items included, and names the declaration. An absent citer
-is not proof of none.
+is not proof of none. In `feeding-back.sh` the counts comment carries that note, and `select` leaves
+the report out and says why.
 
 ### 4. Author association
 
@@ -829,7 +839,10 @@ author with write access and of one without. When it cannot tell, it declares `u
 answers `null`: never a team value on a guess.
 
 A caller treats `null` as not the team. It names the declaration, and a step that would act on a
-team's text (tie a mirror, close a participant item) does not.
+team's text (tie a mirror, close a participant item) does not: with the declaration not `verified`,
+`feeding-back.sh` writes no `Origin` list on a mirror, closes no participant issue, and says so in the
+counts comment. An acknowledgement it posts on a thread it cannot place the team's comments on is
+the one step it still takes, and the declaration is named.
 
 ### 5. State and reason
 
@@ -844,7 +857,8 @@ value is a failure of the read, never a guess. A close whose reason the tracker 
 69 for that reason.
 
 A caller with `unverified` reads a missing reason as "closed without a reason", never as completed,
-and names the declaration. A step that needs a reason to close fails.
+and names the declaration. A step that needs a reason to close fails. A reopened issue cannot be
+told from one that was not either, so `feeding-back.sh` closes no participant issue then.
 
 `tracker_close_issue` applies this as follows: with `unverified`, a close under `completed` goes
 ahead, because the worst a provider can do with it is record the item closed without a reason, and
@@ -861,7 +875,9 @@ refuses a second item for one key, and the provider derives the key from `--mark
 `none` (it ignores `--marker`).
 
 A caller with `search-first` or `none` keeps the search before it creates that its step makes today,
-and names the declaration.
+and names the declaration. The marker of a create is unique to what it creates, so that one search
+for it cannot find another item of the run: a run report and the digest the same run opens share the
+run id, and neither marker is that bare id.
 
 ## What a caller does with a declaration
 
