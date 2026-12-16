@@ -618,6 +618,335 @@ rm -f "$state"/fail.*
 
 check "merge: gh was never asked an issue route" 'no_gh_issue' "$(cat "$GH_ILLEGAL")"
 
+# --- findings.sh and run-report.sh --------------------------------------------------------------
+
+fapp=$work/fapp
+mkdir -p "$fapp/scripts/spoolway" "$fapp/.spoolway/pipelines" "$work/fhome/queue"
+cp "$shipped"/*.sh "$fapp/scripts/spoolway/"
+printf 'version: "1.9"\nsteps: []\n' > "$fapp/.spoolway/pipelines/developing.yml"
+git -C "$fapp" init -q
+cat > "$work/bin/spoolway" <<'FAKE'
+#!/bin/sh
+case "$*" in
+  *" eval "*) echo '{"rows":[{"run":"r1","blocks":0,"cost_usd":1,"pipeline_version":"1"}]}' ;;
+  *" doctor "*) echo '{"problems":0}' ;;
+esac
+exit 0
+FAKE
+chmod +x "$work/bin/spoolway"
+ftask=$work/fhome/queue/t1.md
+fscratch=$work/fhome/scratch/t1
+make_ftask() {
+  { printf -- '---\nid: t1\nstage: %s\npipeline: developing\nrun: r1\nticket: %s\nbranch: task/t1\n' "$1" "$U/5"
+    printf -- '---\n\n## Status Log\n- a line\n'; } > "$ftask"
+  rm -rf "$fscratch" "$work/fhome/commands"
+  mkdir -p "$fscratch"
+}
+frun() {
+  local script=$1; shift
+  (cd "$fapp" && SPOOLWAY_TASK_FILE="$ftask" SPOOLWAY_TASK=t1 bash "scripts/spoolway/$script" "$@") > "$work/out" 2> "$work/err" < /dev/null
+  rc=$?
+}
+fblock() { printf '## %s\n- class: bug\n- evidence: %s\n- where: task t1\n- type: Developing\n- priority: P1-high\n- pipeline: developing@1.9\n\n' "$1" "$2"; }
+retitle() { jq --argjson n "$1" --arg t "$2" '(.[] | select(.number == $n) | .title) = $t' "$state/items.json" > "$state/t" && mv "$state/t" "$state/items.json"; }
+
+reset_state
+add_item 50 OPEN "" "the digest"
+retitle 50 "Weekly digest 2026-W50"
+add_item 51 CLOSED "" "an old digest"
+retitle 51 "Weekly digest 2026-W49"
+make_ftask report
+{ fblock "has evidence" "scripts/x.sh:3"; fblock "no evidence" ""; } > "$fscratch/findings.md"
+frun findings.sh write
+check "findings: the finding with evidence is one comment on the digest of the provider's tracker, with the run's marker" \
+  '[ $rc -eq 0 ] && [ "$(item_field 50 ".comments | length")" = 1 ] && item_field 50 ".comments[0].body" | grep -q "^### has evidence" && ! item_field 50 ".comments[0].body" | grep -q "no evidence\$" && item_field 50 ".comments[0].body" | grep -qF "<!-- spoolway-findings: r1 -->"' "$(said) $(item_field 50 .comments)"
+check "findings: the digest is searched by title, open items only, in the container the provider resolved" \
+  'grep -q "search-items org/project weekly digest --in title --state open" "$CALLS" && grep -q "^tracker resolve-container" "$CALLS" && no_gh_issue' "$(grep ^tracker "$CALLS")"
+check "findings: the closed digest is not written to" '[ "$(item_field 51 ".comments | length")" = 0 ]'
+rm -f "$fscratch/findings.written"
+frun findings.sh write
+check "findings: a rerun finds the comment by the marker and posts no second one" \
+  '[ $rc -eq 0 ] && [ "$(item_field 50 ".comments | length")" = 1 ] && grep -q "already written for run r1" "$work/out"' "$(said)"
+
+# marker-survival unverified: no marker found is no proof that none was posted; the record file is.
+reset_state
+add_item 50 OPEN "" "the digest"
+retitle 50 "Weekly digest 2026-W50"
+set_declarations '{"marker-survival":"unverified"}'
+make_ftask report
+fblock "has evidence" "scripts/x.sh:3" > "$fscratch/findings.md"
+frun findings.sh write
+check "findings, marker-survival unverified: the comment is posted, and the declaration is named" \
+  '[ $rc -eq 0 ] && [ "$(item_field 50 ".comments | length")" = 1 ] && grep -q "marker-survival" "$work/err"' "$(said)"
+frun findings.sh write
+check "findings, marker-survival unverified: the written record keeps a rerun from posting again" \
+  '[ $rc -eq 0 ] && [ "$(item_field 50 ".comments | length")" = 1 ]' "$(said)"
+
+reset_state
+add_item 50 OPEN "" "the digest"
+retitle 50 "Weekly digest 2026-W50"
+make_ftask report
+fblock "has evidence" "scripts/x.sh:3" > "$fscratch/findings.md"
+add_item 60 OPEN "" "not a digest"
+frun findings.sh write
+check "findings: a tracker with no open digest exits 3 and writes nothing" \
+  '[ $rc -eq 0 ]' "$(said)"
+reset_state
+add_item 60 OPEN "" "not a digest"
+make_ftask report
+fblock "has evidence" "scripts/x.sh:3" > "$fscratch/findings.md"
+frun findings.sh write
+check "findings: no open digest exits 3, naming the container, and comments nothing" \
+  '[ $rc -eq 3 ] && grep -q "org/project has no open issue" "$work/err" && ! grep -q "^tracker comment " "$CALLS"' "$(said)"
+
+reset_state
+add_item 50 OPEN "" "the digest"
+retitle 50 "Weekly digest 2026-W50"
+for op in search-items list-comments comment resolve-container; do
+  for kind in fail-unsupported fail-generic fail-environment; do
+    reset_state
+    add_item 50 OPEN "" "the digest"
+    retitle 50 "Weekly digest 2026-W50"
+    make_ftask report
+    fblock "has evidence" "scripts/x.sh:3" > "$fscratch/findings.md"
+    fail_op "$op" "$kind"
+    frun findings.sh write
+    case $kind in
+      fail-unsupported) want="$op"; want2=TRACKER_PROVIDER ;;
+      fail-generic) want="the tracker refused the call"; want2="the tracker refused the call" ;;
+      fail-environment) want="ENVIRONMENT: no credential for the tracker is set"; want2="ENVIRONMENT: no credential for the tracker is set" ;;
+    esac
+    check "findings: $kind on $op stops with REFUSED, naming what the provider said, and posts nothing" \
+      '[ $rc -eq 2 ] && grep -q "^REFUSED" "$work/err" && grep -qF "$want" "$work/err" && grep -qF "$want2" "$work/err" && [ "$(item_field 50 ".comments | length")" = 0 ]' "$(said)"
+  done
+done
+reset_state
+add_item 50 OPEN "" "the digest"
+retitle 50 "Weekly digest 2026-W50"
+make_ftask report
+fblock "has evidence" "scripts/x.sh:3" > "$fscratch/findings.md"
+TRACKER_PROVIDER="$work/bin/no-such-provider" frun findings.sh write
+check "findings: a provider that cannot run is an ENVIRONMENT failure" '[ $rc -eq 2 ] && grep -q "ENVIRONMENT: TRACKER_PROVIDER names a command that cannot run" "$work/err"' "$(said)"
+printf 'FINDINGS_REPO=named/elsewhere\n' > "$COMPANION_ENV_FILE"
+make_ftask report
+fblock "has evidence" "scripts/x.sh:3" > "$fscratch/findings.md"
+frun findings.sh write
+check "findings: FINDINGS_REPO still names the container, and the provider's resolve-container is not asked" \
+  '! grep -q "^tracker resolve-container" "$CALLS" && grep -q "search-items named/elsewhere" "$CALLS"' "$(grep ^tracker "$CALLS")"
+: > "$COMPANION_ENV_FILE"
+
+# run-report.sh file
+reset_state
+make_ftask report
+printf 'Run `r1`: crossed.\n' > "$fscratch/run-report.r1.md"
+frun run-report.sh file
+check "run-report file: one item is created in the provider's container, labelled run-report, and its URL is kept" \
+  '[ $rc -eq 0 ] && [ "$(jq length "$state/items.json")" = 1 ] && [ "$(item_field 101 ".labels | join(\",\")")" = run-report ] && [ -s "$fscratch/run-report.r1.url" ] && no_gh_issue' "$(said) $(cat "$state/items.json")"
+check "run-report file: the title names the pipeline, the task and the run" 'item_field 101 .title | grep -q "run report: developing · t1 · r1"' "$(item_field 101 .title)"
+rm -f "$fscratch/run-report.r1.url"
+frun run-report.sh file
+check "run-report file: a second call finds the item by the run id in its body, and creates nothing more" \
+  '[ $rc -eq 0 ] && [ "$(jq length "$state/items.json")" = 1 ] && grep -q "already filed" "$work/out"' "$(said)"
+
+reset_state
+make_ftask report
+frun run-report.sh file --urgent "the gate is broken"
+check "run-report file --urgent: labelled run-report and P1-high, with the line in the body" \
+  '[ $rc -eq 0 ] && [ "$(item_field 101 ".labels | sort | join(\",\")")" = "P1-high,run-report" ] && item_field 101 .body | grep -q "the gate is broken"' "$(said) $(cat "$state/items.json")"
+for kind in fail-unsupported fail-generic fail-environment; do
+  reset_state
+  make_ftask report
+  fail_op create-item "$kind"
+  frun run-report.sh file --urgent "the gate is broken"
+  case $kind in
+    fail-unsupported) want=create-item ;;
+    fail-generic) want="the tracker refused the call" ;;
+    fail-environment) want="ENVIRONMENT: no credential for the tracker is set" ;;
+  esac
+  check "run-report file: $kind on create-item is REFUSED with the reason, and no URL is kept" \
+    '[ $rc -eq 2 ] && grep -q "^REFUSED" "$work/err" && grep -qF "$want" "$work/err" && [ ! -f "$fscratch/run-report.r1.url" ]' "$(said)"
+done
+reset_state
+make_ftask report
+fail_op resolve-container fail-generic
+frun run-report.sh file --urgent "the gate is broken"
+check "run-report file: a refused resolution prints the urgent finding, as it did, and exits 2" \
+  '[ $rc -eq 2 ] && grep -qxF "run-report: urgent finding not filed: the gate is broken" "$work/err"' "$(said)"
+rm -f "$state"/fail.*
+set_declarations '{"create-idempotence":"none"}'
+frun run-report.sh file --urgent "again"
+check "run-report file, create-idempotence none: the item is created, and the declaration is named" \
+  '[ $rc -eq 0 ] && [ "$(jq length "$state/items.json")" = 1 ] && grep -q "create-idempotence" "$work/err"' "$(said)"
+reset_state
+set_declarations '{"create-idempotence":"keyed"}'
+make_ftask report
+frun run-report.sh file --urgent "again"
+check "run-report file, create-idempotence keyed: nothing is said about it" '[ $rc -eq 0 ] && ! grep -q "create-idempotence" "$work/err"' "$(said)"
+
+reset_state
+(cd "$fapp" && bash scripts/spoolway/run-report.sh repo) > "$work/out" 2> "$work/err" < /dev/null; rc=$?
+check "run-report repo: prints the container the provider resolves, bound to no task" '[ $rc -eq 0 ] && [ "$(cat "$work/out")" = org/project ] && no_gh_issue' "$(said)"
+check "findings, run-report: gh was never asked an issue route" 'no_gh_issue' "$(cat "$GH_ILLEGAL")"
+
+# --- materializing-bind.sh, -backing.sh and -drafts.sh: lib.sh beside them, nothing else ---------
+
+mc=$work/mc
+mhome=$work/mhome
+mkdir -p "$mc/scripts/spoolway" "$mc/.spoolway" "$mhome/queue" "$mhome/scratch/m1"
+cp "$shipped/lib.sh" "$mc/scripts/spoolway/"
+cp -p "$shipped"/materializing-bind.sh "$shipped"/materializing-backing.sh "$shipped"/materializing-drafts.sh "$mc/scripts/spoolway/"
+echo code > "$mc/src.txt"
+git -C "$mc" init -q -b develop
+git -C "$mc" add -A
+git -C "$mc" commit -q -m init
+git -C "$mc" checkout -q -b task/m1
+printf '#!/bin/sh\nexit 0\n' > "$work/bin/spoolway"
+
+mspec=$U/1
+mtf=$mhome/queue/m1.md
+ms=$mhome/scratch/m1
+mtask() { # mtask <stage> [extra frontmatter lines]
+  local stage=$1; shift
+  { printf -- '---\nid: m1\npipeline: materializing\nstage: %s\nbase: develop\nticket: %s\n' "$stage" "$mspec"
+    printf '%s\n' "$@"; printf -- '---\nbody\n'; } > "$mtf"
+}
+mrun() {
+  (cd "$mc" && SPOOLWAY_TASK_FILE="$mtf" SPOOLWAY_SCRATCH="$ms" SPOOLWAY_REPO="$mc" bash "scripts/spoolway/$1") > "$work/out" 2> "$work/err" < /dev/null
+  rc=$?
+}
+
+reset_state
+add_item 1 OPEN "" "the spec"
+mtask bind 'close_on_merge: false'
+mrun materializing-bind.sh
+check "bind: a spec of the provider's tracker that is OPEN passes, with gh asked nothing" '[ $rc -eq 0 ] && no_gh_issue' "$(said)"
+check "bind: it read the spec's state through the provider" 'grep -q "^tracker read-state $mspec" "$CALLS"' "$(cat "$CALLS")"
+add_item 2 CLOSED "" "closed spec"
+mspec=$U/2; mtask bind 'close_on_merge: false'; mrun materializing-bind.sh
+check "bind: a CLOSED spec is refused" '[ $rc -eq 1 ] && grep -q "is CLOSED, not OPEN" "$work/err"' "$(said)"
+mspec=$U/9; mtask bind 'close_on_merge: false'; mrun materializing-bind.sh
+check "bind: a spec the tracker does not hold is an ENVIRONMENT failure, with the reason" \
+  '[ $rc -eq 1 ] && grep -q "^ENVIRONMENT: bind: could not read the spec" "$work/err" && grep -q "no such item" "$work/err"' "$(said)"
+mspec=https://github.com/o/r/issues/1; mtask bind 'close_on_merge: false'; mrun materializing-bind.sh
+check "bind: a GitHub URL is no ticket of the provider's tracker" '[ $rc -eq 1 ] && grep -q "not the full URL of the spec" "$work/err"' "$(said)"
+mspec=$U/1
+for kind in fail-unsupported fail-generic fail-environment; do
+  for op in parse-ref read-state; do
+    reset_state
+    add_item 1 OPEN "" "the spec"
+    mtask bind 'close_on_merge: false'
+    fail_op "$op" "$kind"
+    mrun materializing-bind.sh
+    case $kind in
+      fail-unsupported) want=$op; want2=TRACKER_PROVIDER ;;
+      fail-generic) want="the tracker refused the call"; want2=$want ;;
+      fail-environment) want="ENVIRONMENT: no credential for the tracker is set"; want2=$want ;;
+    esac
+    check "bind: $kind on $op fails with ENVIRONMENT, naming what the provider said" \
+      '[ $rc -eq 1 ] && grep -q "^ENVIRONMENT: bind" "$work/err" && grep -qF "$want" "$work/err" && grep -qF "$want2" "$work/err"' "$(said)"
+  done
+done
+reset_state
+add_item 1 OPEN "" "the spec"
+jq '(.[0].state) = "Active"' "$state/items.json" > "$state/t" && mv "$state/t" "$state/items.json"
+mtask bind 'close_on_merge: false'
+mrun materializing-bind.sh
+check "bind: a state that is neither OPEN nor CLOSED fails, never reads as OPEN" '[ $rc -eq 1 ] && grep -q "Active" "$work/err"' "$(said)"
+reset_state
+add_item 1 OPEN "" "the spec"
+TRACKER_PROVIDER="$work/bin/no-such-provider" mrun materializing-bind.sh
+check "bind: a provider that cannot run is an ENVIRONMENT failure" '[ $rc -eq 1 ] && grep -q "ENVIRONMENT: .*TRACKER_PROVIDER names a command that cannot run" "$work/err"' "$(said)"
+(cd "$mc" && PATH="$work/nogh" SPOOLWAY_TASK_FILE="$mtf" SPOOLWAY_SCRATCH="$ms" SPOOLWAY_REPO="$mc" bash "scripts/spoolway/materializing-bind.sh") > "$work/out" 2> "$work/err" < /dev/null; rc=$?
+check "bind: with a provider, a PATH without gh runs" '[ $rc -eq 0 ]' "$(said)"
+(cd "$mc" && unset TRACKER_PROVIDER; PATH="$work/nogh" SPOOLWAY_TASK_FILE="$mtf" SPOOLWAY_SCRATCH="$ms" SPOOLWAY_REPO="$mc" bash "scripts/spoolway/materializing-bind.sh") > "$work/out" 2> "$work/err" < /dev/null; rc=$?
+check "bind: without a provider, a PATH without gh is the ENVIRONMENT failure it was" '[ $rc -eq 1 ] && grep -q "^ENVIRONMENT: gh and jq is not on PATH\|^ENVIRONMENT: gh and jq are not\|^ENVIRONMENT: gh" "$work/err"' "$(said)"
+
+# backing: a reference is a path in the repository, an item of the tracker, or a bare #N in its container.
+reset_state
+add_item 7 OPEN "" "a backing issue"
+rm -f "$ms"/recall*
+cat > "$ms/recall.candidates.md" <<C
+- a claim backed by a file | wiki: none | ref: src.txt
+- a claim backed by an item URL | wiki: none | ref: $U/7
+- a claim backed by a bare number | wiki: none | ref: #7
+- a claim backed by the short form | wiki: none | ref: org/project#7
+- a claim backed by nothing | wiki: none | ref: #404, missing.txt
+- a claim backed by a missing item | wiki: none | ref: $U/404
+C
+mtask backing
+mrun materializing-backing.sh
+check "backing: a file, an item URL, a bare #N and the short form are admitted; the missing item and the missing file are dropped" \
+  '[ $rc -eq 0 ] && grep -q "backing: 4 admitted, 2 dropped" "$work/out" && no_gh_issue' "$(said)"
+check "backing: the bare number is asked of the container the provider resolved" 'grep -q "^tracker item-exists org/project#7 " "$CALLS"' "$(grep ^tracker "$CALLS")"
+for kind in fail-unsupported fail-generic fail-environment; do
+  rm -f "$ms"/recall.md "$ms"/recall.dropped.md
+  fail_op resolve-container "$kind"
+  mrun materializing-backing.sh
+  check "backing: $kind on resolve-container is an ENVIRONMENT failure naming the provider's reason" \
+    '[ $rc -eq 1 ] && grep -q "^ENVIRONMENT: backing" "$work/err"' "$(said)"
+  rm -f "$state"/fail.*
+  rm -f "$ms"/recall.md "$ms"/recall.dropped.md
+  fail_op parse-ref "$kind"
+  mrun materializing-backing.sh
+  check "backing: $kind on parse-ref is an ENVIRONMENT failure naming the provider's reason" \
+    '[ $rc -eq 1 ] && grep -q "^ENVIRONMENT: backing" "$work/err"' "$(said)"
+  rm -f "$state"/fail.*
+done
+rm -f "$ms"/recall.md "$ms"/recall.dropped.md
+fail_op item-exists fail-generic
+mrun materializing-backing.sh
+check "backing: a generic failure of item-exists is not the answer 'no such item': it fails the step" \
+  '[ $rc -eq 1 ] && grep -q "^ENVIRONMENT: backing" "$work/err" && grep -q "the tracker refused the call" "$work/err"' "$(said)"
+rm -f "$state"/fail.*
+rm -f "$ms"/recall.md "$ms"/recall.dropped.md
+fail_op item-exists fail-unsupported
+mrun materializing-backing.sh
+check "backing: a 69 on item-exists fails the step, naming the operation and TRACKER_PROVIDER" \
+  '[ $rc -eq 1 ] && grep -q "item-exists" "$work/err" && grep -q "TRACKER_PROVIDER" "$work/err"' "$(said)"
+rm -f "$state"/fail.*
+
+# drafts: every ticket is an item of the provider's tracker, validated by parse-ref.
+reset_state
+rm -rf "$ms" "$mhome/pending"; mkdir -p "$ms/drafts"
+mspec=$U/1
+mdraft() { # mdraft <id> <n> <title> [extra]
+  { printf -- '---\nid: %s\ntitle: %s\npipeline: developing\nbase: develop\nticket: %s/%s\n' "$1" "$3" "$U" "$2"
+    [ -n "${4:-}" ] && printf '%s\n' "$4"; printf -- '---\nbody\n\n## Acceptance criteria\n- [ ] it works\n' ; } > "$ms/drafts/$1.md"
+}
+printf 'Approved by the owner.\n\n## 1. feat(shop): add a cart\n- project: shop\n- repos: shop\n- blocked by: none\n' > "$ms/breakdown.md"
+printf -- '- %s/2 | draft: t-cart\n' "$U" > "$ms/tickets.md"
+mdraft t-cart 2 'feat(shop): add a cart'
+mtask drafts
+mrun materializing-drafts.sh
+check "drafts: a ticket URL of the provider's tracker passes parse-ref, and gh is asked nothing" '! grep -q "is not the full URL of an issue" "$ms/drafts.problems.md" 2> /dev/null && no_gh_issue' "$(said) $(cat "$ms/drafts.problems.md" 2> /dev/null)"
+printf -- '- https://github.com/o/r/issues/2 | draft: none\n' > "$ms/tickets.md"
+mrun materializing-drafts.sh
+check "drafts: a GitHub URL is not the full URL of an issue of the provider's tracker" 'grep -q "is not the full URL of an issue" "$ms/drafts.problems.md"' "$(said) $(cat "$ms/drafts.problems.md" 2> /dev/null)"
+printf -- '- %s/2 | draft: none\n' "$U" > "$ms/tickets.md"
+mrun materializing-drafts.sh
+check "drafts: draft: none is refused for a ticket in the container the provider resolved" 'grep -q "is a ticket of this project and has no draft task" "$ms/drafts.problems.md"' "$(said) $(cat "$ms/drafts.problems.md" 2> /dev/null)"
+printf -- '- %s/2 | draft: t-cart\n' "$U" > "$ms/tickets.md"
+for kind in fail-unsupported fail-generic fail-environment; do
+  fail_op parse-ref "$kind"
+  mrun materializing-drafts.sh
+  check "drafts: $kind on parse-ref is an ENVIRONMENT failure, not a bad ticket" \
+    '[ $rc -eq 1 ] && grep -q "^ENVIRONMENT: drafts" "$work/err" && [ ! -e "$mhome/pending/t-cart.md" ]' "$(said)"
+  rm -f "$state"/fail.*
+  fail_op resolve-container "$kind"
+  mrun materializing-drafts.sh
+  check "drafts: $kind on resolve-container with no MATERIALIZING_REPO is an ENVIRONMENT failure" \
+    '[ $rc -eq 1 ] && grep -q "^ENVIRONMENT: drafts" "$work/err" && [ ! -e "$mhome/pending/t-cart.md" ]' "$(said)"
+  rm -f "$state"/fail.*
+done
+printf 'MATERIALIZING_REPO=org/project\n' > "$COMPANION_ENV_FILE"
+fail_op resolve-container fail-generic
+: > "$CALLS"
+mrun materializing-drafts.sh
+check "drafts: MATERIALIZING_REPO names the container, so a refused resolve-container is never asked" \
+  '! grep -q "^tracker resolve-container" "$CALLS" && ! grep -q "MATERIALIZING_REPO is unset" "$work/err"' "$(said)"
+rm -f "$state"/fail.*
+: > "$COMPANION_ENV_FILE"
+
 # --- The end ------------------------------------------------------------------------------------
 
 check "gh was never asked an issue route" 'no_gh_issue' "$(cat "$GH_ILLEGAL")"

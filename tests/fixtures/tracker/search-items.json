@@ -5,9 +5,10 @@
     "org/project",
     "weekly digest",
     "--in",
-    "title"
+    "title",
+    "--with-body"
   ],
   "exit": 0,
-  "stdout": "[{\"number\":7,\"url\":\"https://tracker.test/org/project/_workitems/edit/7\",\"title\":\"Weekly digest 2026-W50\",\"state\":\"OPEN\",\"stateReason\":null,\"labels\":[{\"name\":\"run-report\"}],\"createdAt\":\"2026-12-07T08:00:00Z\",\"updatedAt\":\"2026-12-09T10:30:00Z\"}]\n",
+  "stdout": "[{\"number\":7,\"url\":\"https://tracker.test/org/project/_workitems/edit/7\",\"title\":\"Weekly digest 2026-W50\",\"state\":\"OPEN\",\"stateReason\":null,\"labels\":[{\"name\":\"run-report\"}],\"createdAt\":\"2026-12-07T08:00:00Z\",\"updatedAt\":\"2026-12-09T10:30:00Z\",\"body\":\"A run report body.\"}]\n",
   "stderr": ""
 }

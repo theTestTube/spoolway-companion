@@ -70,10 +70,10 @@ project_repo() {
   if [ -z "$PROJECT_REPO" ]; then
     PROJECT_REPO=$(companion_env MATERIALIZING_REPO)
     if [ -z "$PROJECT_REPO" ]; then
-      PROJECT_REPO=$(cd "${SPOOLWAY_REPO:-$root}" && gh repo view --json nameWithOwner --jq .nameWithOwner 2> /dev/null) || PROJECT_REPO=
+      PROJECT_REPO=$(tracker_resolve_container "${SPOOLWAY_REPO:-$root}" 2> /dev/null) || PROJECT_REPO=
     fi
     if [ -z "$PROJECT_REPO" ]; then
-      echo "ENVIRONMENT: backing: a candidate cites a bare #N, and MATERIALIZING_REPO is unset and gh cannot tell this run's repository" >&2
+      echo "ENVIRONMENT: backing: a candidate cites a bare #N, and MATERIALIZING_REPO is unset and the tracker cannot tell this run's repository" >&2
       exit 1
     fi
   fi
@@ -94,11 +94,14 @@ page_id() {
 
 # backed_ref <reference>: succeeds for an issue the tracker answers for, or a file the worktree holds.
 backed_ref() {
-  local ref=$1 repo number path
-  if [[ $ref =~ ^https://github\.com/([^/]+/[^/]+)/issues/([0-9]+)$ ]]; then
-    repo=${BASH_REMATCH[1]}; number=${BASH_REMATCH[2]}
-  elif [[ $ref =~ ^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([0-9]+)$ ]]; then
-    repo=${BASH_REMATCH[1]}; number=${BASH_REMATCH[2]}
+  local ref=$1 repo number path rc=0
+  # An item of the tracker in use: its URL or `<container>#<number>`, as the tracker module reads it.
+  tracker_parse_ref "$ref" || rc=$?
+  if [ "$rc" = 0 ]; then
+    repo=$tracker_ref_container; number=$tracker_ref_number
+  elif [ "$rc" = 2 ]; then
+    echo "ENVIRONMENT: backing: $tracker_error" >&2
+    exit 1
   elif [[ $ref =~ ^#([0-9]+)$ ]]; then
     number=${BASH_REMATCH[1]}
     repo=$(project_repo) || exit 1
@@ -115,7 +118,13 @@ backed_ref() {
     git -C "$root" ls-files --error-unmatch -- "$path" > /dev/null 2>&1
     return
   fi
-  gh issue view "$number" -R "$repo" --json number --jq .number > /dev/null 2>&1
+  rc=0
+  tracker_item_exists "$repo" "$number" || rc=$?
+  if [ "$rc" = 2 ]; then
+    echo "ENVIRONMENT: backing: could not ask the tracker for $repo#$number: $tracker_error" >&2
+    exit 1
+  fi
+  return "$rc"
 }
 
 n_admitted=0

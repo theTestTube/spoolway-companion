@@ -304,13 +304,19 @@ tracker_read_state() {
   tracker_item_state=$out
 }
 
-# tracker_item_exists <container> <number>: succeeds when the tracker answers for the item.
+# tracker_item_exists <container> <number>: 0 when the tracker answers for the item, 1 when it does
+# not. With a provider, 2 when the provider failed (`tracker_error` says why): a failure is not an
+# answer that the item is absent. Without one, `gh` cannot tell the two apart and every failure is 1.
 tracker_item_exists() {
   tracker_error=
   if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
-    _tracker_call item-exists "$1#$2" || return 1
-    [ "$(jq -r '.exists' <<< "$tracker_out" 2> /dev/null)" = true ]
-    return
+    _tracker_call item-exists "$1#$2" || return 2
+    case $(jq -r '.exists' <<< "$tracker_out" 2> /dev/null) in
+      true) return 0 ;;
+      false) return 1 ;;
+    esac
+    tracker_error="TRACKER_PROVIDER answered item-exists with no true or false"
+    return 2
   fi
   gh issue view "$2" -R "$1" --json number --jq .number > /dev/null 2>&1
 }
@@ -569,7 +575,7 @@ task_scratch() {
 # says so by its canonical URL being the text.
 issue_url() {
   if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
-      tracker_parse_ref "$1" || { [ "$?" != 2 ] || printf '%s\n' "$tracker_error" >&2; return 1; }
+    tracker_parse_ref "$1" || { [ "$?" != 2 ] || printf '%s\n' "$tracker_error" >&2; return 1; }
     [ "$tracker_ref_url" = "$1" ]
     return
   fi
@@ -580,7 +586,7 @@ issue_url() {
 # provider does not take the text for an item.
 issue_repo() {
   if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
-      tracker_parse_ref "$1" || { [ "$?" != 2 ] || printf '%s\n' "$tracker_error" >&2; return 1; }
+    tracker_parse_ref "$1" || { [ "$?" != 2 ] || printf '%s\n' "$tracker_error" >&2; return 1; }
     printf '%s\n' "$tracker_ref_container"
     return
   fi
