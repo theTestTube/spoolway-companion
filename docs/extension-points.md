@@ -138,8 +138,12 @@ the consumer's: the companion never writes or updates it.
   `frontmatter_has_key`, `step_skipped`, `own_step`, `no_arguments`, `lane_root`, `lane_id`,
   `lane_task_file`, `lane_env`, `lane_scratch`, `require_scratch`, `task_scratch`, `task_base`,
   `task_starts_from`, `task_unchanged`, `branch_base`, `on_branch`, `open_pull_request`,
-  `conventional_title`, `closing_keywords`, `strip_ai_trailer`, `issue_url` and `issue_repo`. Its
-  header comment on each says what it does.
+  `conventional_title`, `closing_keywords`, `strip_ai_trailer`, `issue_url` and `issue_repo`, and the
+  tracker seam it carries: `tracker_parse_ref` (what a reference to an item is, for the tracker in
+  use), `tracker_read_state` (an item's state), `tracker_resolve_container` (the container of the
+  run), `tracker_item_exists`, `tracker_require` and `tracker_project_name`; they report through
+  globals (`tracker_error`, `tracker_item_state`, `tracker_ref_container`, ...), so call them plain,
+  never inside `$( )`. Its header comment on each says what it does.
 
 ### Developing
 
@@ -294,7 +298,9 @@ than GitHub implements them in two places: a slot file for the lanes (`TRACKER_S
 `TRACKER_MCP_PREFIX`) and a provider command for the shell steps (`TRACKER_PROVIDER`). The operation
 ids, what each takes and answers, the calling convention and exit statuses of a provider, the
 format of a slot file and the open problems an implementation must declare instead of assuming are
-all in [tracker-slot.md](tracker-slot.md). Pull requests and CI are outside it.
+all in [tracker-slot.md](tracker-slot.md). Pull requests and CI are outside it: the `gh repo view` in
+`merge.sh` deliberately names the code repository, the one the pull requests are in, and is never
+the tracker's container, which a provider names for itself.
 
 With `TRACKER_SLOT` empty the lanes read the default slot the types ship, `.spoolway/tracker-slots/github.md`,
 which maps every operation to the `gh` command the prompts always used. A slot of another tracker

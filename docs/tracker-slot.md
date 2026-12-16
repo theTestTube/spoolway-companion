@@ -36,7 +36,11 @@ a separate extension point) and [multi-repo.md](multi-repo.md).
   it. Every operation that takes a `<ref>` accepts the canonical URL, and also the short form
   `<container>#<number>`. A bare number names no item: resolve the container first.
 - **Label**: a tag on an item. A tracker with a catalogue of labels refuses one it lacks, and no
-  operation ever creates a label; a tracker whose labels are free-form tags just applies it.
+  operation ever creates a label; a tracker whose labels are free-form tags just applies it. A
+  tracker may answer a label in another letter case than the one a script knows it by (Azure DevOps
+  keeps the case first used for a tag), so a caller compares labels case-insensitively wherever a
+  label decides something (`wayfinder:map`, `ready-for-human`, `run-report`, `relayed`, the urgent
+  labels, the queue-state labels), and removes a label in the spelling the item carries.
 - **Reason**: why an item was closed, `completed` or `not-planned`.
 - **Marker**: a hidden line `<!-- spoolway-... -->` a script writes in a comment or a body so that a
   rerun can tell it already acted.
@@ -592,8 +596,9 @@ caller's directory.
 needs: `tracker_require`, `tracker_parse_ref`, `tracker_resolve_container`, `tracker_read_state`,
 `tracker_item_exists`) is in `lib.sh`, so the scripts that source only `lib.sh` (the
 `materializing-*` scripts, `issue_url`, `issue_repo`, `run_report_repo`) reach it. The rest of the
-operations is in `tracker.sh`, which sources `lib.sh` when its caller has not; `issue-body.sh` and
-`dod.sh` call it, and `lib.sh` never sources `tracker.sh`. A subset names both files
+operations is in `tracker.sh`, which sources `lib.sh` when its caller has not; `merge.sh`,
+`feeding-back.sh`, `findings.sh`, `run-report.sh`, `dod.sh` and `issue-body.sh` source it, and
+`lib.sh` never sources `tracker.sh`. A subset names both files
 ([extension-points.md](extension-points.md)).
 
 **Unset or empty**: the tracker is GitHub through `gh`, no provider runs, and every `gh` command line
@@ -604,7 +609,8 @@ is used: with a provider set, a script asks for `jq` and not for `gh`.
 (`state` `OPEN` or `CLOSED`, `stateReason` `COMPLETED` or `NOT_PLANNED`, `labels[].name`, `body`,
 `comments[]` with `url`, `author.login`, `authorAssociation`, `body`, `createdAt`), so that the jq a
 caller already has serves every provider. Stdout holds the answer and nothing else; whatever the
-provider has to say goes to stderr, and a caller keeps the two apart. Text is UTF-8. A list is a JSON
+provider has to say goes to stderr, and a caller keeps the two apart. On a success that stderr is a
+notice: the module passes it on to its own stderr and never takes it for a failure. Text is UTF-8. A list is a JSON
 array, a count is a bare number, and an operation with nothing to answer writes nothing.
 
 **Field names at the REST call sites.** Some callers read comments, an author's association and the
