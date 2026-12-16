@@ -130,7 +130,7 @@ implements in [docs/tracker-slot.md](docs/tracker-slot.md); the setup skill in
 | `MATERIALIZING_GATES` | `materializing-gates.sh` | the gate command, as words, that the `gates` step runs on what `document` wrote (for example `scripts/gates/run.sh lint links`); unset means no gate command runs |
 | `MATERIALIZING_ALLOWED` | `materializing-gates.sh` | the paths the Materializing pull request may change, space-separated (default `CONTEXT.md`); a directory is its path with a trailing slash, and `PAGES_DIR` and `PAGES_LOG` are added |
 | `DEVELOPING_PIPELINE` | `materializing-drafts.sh` | the consumer's name for its Developing pipeline (a consumer that takes the `developing-pi` variant sets `developing-pi`); unset means `developing` |
-| `TRACKER_SLOT` | the lane prompts, per the slot contract | the Markdown file that maps each tracker operation to a call, a path relative to the root or absolute; unset means GitHub through `gh` |
+| `TRACKER_SLOT` | the lane prompts, per the slot contract | the Markdown file that maps each tracker operation to a call, a path relative to the root or absolute; unset means GitHub through `gh`, by the default slot `.spoolway/tracker-slots/github.md` the types ship |
 | `TRACKER_MCP_PREFIX` | the lane prompts, through the slot file | the prefix of the tool names of the installed MCP server, which a slot file writes as `${TRACKER_MCP_PREFIX}`; never part of the slot file |
 | `TRACKER_PROVIDER` | `tracker.sh`, per the slot contract | the command that serves the tracker operations to the shell steps, called `<command> <operation-id> <args...>`; unset means GitHub through `gh` |
 

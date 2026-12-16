@@ -296,6 +296,11 @@ ids, what each takes and answers, the calling convention and exit statuses of a 
 format of a slot file and the open problems an implementation must declare instead of assuming are
 all in [tracker-slot.md](tracker-slot.md). Pull requests and CI are outside it.
 
+With `TRACKER_SLOT` empty the lanes read the default slot the types ship, `.spoolway/tracker-slots/github.md`,
+which maps every operation to the `gh` command the prompts always used. A slot of another tracker
+complements `docs/agents/issue-tracker.md` and `docs/agents/triage-labels.md` and replaces neither:
+those documents say what an operation means, the slot says which call performs it.
+
 ## Pass-through frontmatter keys
 
 spoolway's own keys are listed by `spoolway task contract`. These are the companion's, which

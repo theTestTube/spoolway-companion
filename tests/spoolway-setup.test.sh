@@ -153,6 +153,8 @@ check "with the user's install, apply takes the types and leaves settings.json a
   '[ $status -eq 0 ] && [ "$settings_before" = "$(cat "$c/.claude/settings.json")" ] && grep -q "kept the spoolway-companion@spoolway-companion install: user scope, at ${REV:0:12}" <<<"$out"' "$out"
 check "the types are taken through types.sh write, only the subset's paths" \
   'grep -qx "plugin spoolway-companion" "$c/.spoolway/plugin.lock" && grep -qx "revision $REV" "$c/.spoolway/plugin.lock" && [ "$(grep -cE "^[0-9]{6} " "$c/.spoolway/plugin.lock")" = "$(grep -vc "^#" "$c/.spoolway/types.subset")" ] && [ -f "$c/.spoolway/pipelines/developing.yml" ] && [ ! -e "$c/.spoolway/pipelines/feeding-back.yml" ]' "$out"
+check "the default tracker slot is in the subset, written and locked, as a path no pipeline owns" \
+  'grep -qx ".spoolway/tracker-slots/github.md" "$c/.spoolway/types.subset" && cmp -s "$c/.spoolway/tracker-slots/github.md" "$repo/claude-plugin/spoolway/types/setup/tracker-slots/github.md" && grep -qP "\t\.spoolway/tracker-slots/github\.md\$" "$c/.spoolway/plugin.lock"' "$(cat "$c/.spoolway/types.subset")"
 check "a missing tracker doc is reported with the skill to run" 'grep -q "issue-tracker.md is missing; run /setup-matt-pocock-skills" <<<"$out" && grep -q "triage-labels.md is missing" <<<"$out"' "$out"
 
 before=$(snapshot "$c")
@@ -264,6 +266,8 @@ check "half: config.toml keeps the hook it has and gains project_key under the s
   'grep -qx "hook = \"other.sh\"" "$c/.spoolway/config.toml" && ! grep -q "github.sh" "$c/.spoolway/config.toml" && [ "$(sed -n "/^\[issue_tracking\]/,\$p" "$c/.spoolway/config.toml" | grep -c "project_key = \"acme/half\"")" = 1 ] && grep -q "it is \"other.sh\"" <<<"$out"' "$(cat "$c/.spoolway/config.toml")"
 check "half: a subset written before a helper shipped gains it, its own lines kept" \
   'cmp -s <(head -n 1 "$work/half.before/.spoolway/types.subset") <(head -n 1 "$c/.spoolway/types.subset") && grep -qx ".spoolway/pipelines/developing.yml" "$c/.spoolway/types.subset" && grep -qx "scripts/spoolway/lane-env.sh" "$c/.spoolway/types.subset" && [ -x "$c/scripts/spoolway/lane-env.sh" ] && grep -qx "added scripts/spoolway/lane-env.sh to .spoolway/types.subset" <<<"$out"' "$out"
+check "half: a subset written before the default tracker slot shipped gains it, and the file is written" \
+  'grep -qx ".spoolway/tracker-slots/github.md" "$c/.spoolway/types.subset" && ! grep -qx ".spoolway/tracker-slots/github.md" "$work/half.before/.spoolway/types.subset" && cmp -s "$c/.spoolway/tracker-slots/github.md" "$repo/claude-plugin/spoolway/types/setup/tracker-slots/github.md" && grep -qx "added .spoolway/tracker-slots/github.md to .spoolway/types.subset" <<<"$out"' "$out"
 check "half: the reconciled subset is what the lock took" 'lock=$(grep -E "^[0-9]{6} .*scripts/spoolway/lane-env.sh$" "$c/.spoolway/plugin.lock") && [ -n "$lock" ] && [ "$lock" = "$(grep -E "^[0-9]{6} .*scripts/spoolway/lane-env.sh$" "$repo/claude-plugin/spoolway/types.manifest")" ]' "$(cat "$c/.spoolway/plugin.lock")"
 check "half: the other plugin's entry is unchanged and the companion's is added beside it" \
   '[ "$(jq -S ".extraKnownMarketplaces.tools" "$c/.claude/settings.json")" = "$(jq -S ".extraKnownMarketplaces.tools" "$work/half.before/.claude/settings.json")" ] && [ "$(jq -r ".extraKnownMarketplaces[\"spoolway-companion\"].source.repo" "$c/.claude/settings.json")" = theTestTube/spoolway-companion ]'

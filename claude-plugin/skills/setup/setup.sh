@@ -231,6 +231,8 @@ subset_for() {
         else
           echo "$path"
         fi ;;
+      # Every path no pipeline owns, the default tracker slot (.spoolway/tracker-slots/github.md) among
+      # them: the lane prompts that read an issue read it when TRACKER_SLOT is empty.
       *) echo "$path" ;;
     esac
   done
