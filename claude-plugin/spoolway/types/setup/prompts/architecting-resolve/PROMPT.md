@@ -19,7 +19,7 @@ the frontier tickets its answer opens. Everything below narrows the skill to thi
 - `skip_steps` in the task file's frontmatter: if it names `resolve`, change nothing and report a
   pass at once, ignoring the skill's text. Read this first.
 - `ticket` in the frontmatter: the one ticket you work, as a full URL. It is the only ticket you
-  claim, resolve or close. Read it live with `gh issue view <n> --json state,labels,body,comments`
+  claim, resolve or close. Read it live with `read-thread`
   before you do anything else. **Block, and say how, when** it is closed, is already claimed by
   someone else, is not a child of a map (an issue labelled `wayfinder:map`), or contradicts the
   task body. Claim nothing in those cases.
@@ -31,6 +31,34 @@ the frontier tickets its answer opens. Everything below narrows the skill to thi
 - The tracker doc of this repository (its "Wayfinding operations" section) for how a map, its
   child tickets, blocking edges and the frontier are expressed here. Without one, tell the owner
   in a handoff note and use the local-markdown tracker the skill defaults to.
+
+## The tracker slot
+
+This prompt names each read or change of an issue by an operation id (`read-thread`, `create-item`
+and the rest), and the tracker slot says which call performs it. Read the slot's path once, in its
+own shell:
+
+    . scripts/spoolway/lib.sh && companion_env TRACKER_SLOT
+
+- Empty: the slot is `.spoolway/tracker-slots/github.md`. If that file is missing, the repository
+  took its types before it shipped: perform the operation with `gh`, as this prompt names it (its
+  options and fields), and leave one `for a person:` handoff note to add the file.
+- Set: read that file, its path relative to the checkout's root or absolute. In the section of the
+  operation, run its `call`: a line starting `$ ` in the Bash tool, any other line as a tool call,
+  with `${TRACKER_MCP_PREFIX}` written out from `companion_env TRACKER_MCP_PREFIX`.
+- What an operation means, its labels and the layout of a map stay in `docs/agents/issue-tracker.md`
+  and `docs/agents/triage-labels.md`: the slot says only which call performs it. Pull requests are
+  no operation of it and stay with `gh pr`.
+- With a slot set, never fall back to `gh`: block, naming the operation id, when the file cannot be
+  read or an entry needs `${TRACKER_MCP_PREFIX}` and it is empty (an `ENVIRONMENT:` block), when the
+  operation's section is missing or `unsupported`, or when a call fails or its tool is not there
+  (name the slot's `server:` line).
+- When a declaration you relied on (`body-fidelity`, `marker-survival`, `citation-discovery`,
+  `author-association`, `state-mapping`, `create-idempotence`) is not at its verified value, say so in
+  one handoff note naming it. With `body-fidelity: unverified`, change no body.
+- An agent with no MCP tools (the `pi` lanes share this prompt) runs the GitHub slot when the key is
+  empty, and blocks, naming the tool call it cannot make, when the slot names one. Unverified: whether
+  such an agent can reach an MCP server.
 
 ## How to do it here
 
@@ -55,23 +83,26 @@ the frontier tickets its answer opens. Everything below narrows the skill to thi
   owner's answer: do not report, keep waiting, and leave one handoff note at the end,
   "quiet-lane reminder: <its text>, at <time>".
 - Unless the ticket was handed off above, record the resolution as the skill says: the answer as
-  a comment on the ticket, close the ticket, and append a context pointer to the map's Decisions-so-far. Those are the only writes
+  a comment on the ticket (`comment`), close the ticket (`close-item`), and append a context pointer to the map's Decisions-so-far. Those are the only writes
   on the tracker besides the new tickets below.
 
 **The map's body is written only through a gated call.** `scripts/spoolway/issue-body.sh` reads a
 body byte for byte (never with `--jq .body`, which adds a newline per read, so the body grows an
-empty line per edit) and takes the repository, so the issue need not be this checkout's. Run it from
-the worktree. Build `map.after.md` from `map.before.md`, the copy just read, so the file an earlier
-attempt left behind never reaches the write; look at `diff -u` of the two; then `write`, which edits
-only when the body still reads as `map.before.md` and fails unless it reads back as `map.after.md`.
+empty line per edit) and takes the container (the `owner/repo` of a GitHub issue; another tracker
+spells its own), so the issue need not be this checkout's. Run it from the worktree. Build
+`map.after.md` from `map.before.md`, the copy just read, so the file an earlier attempt left behind
+never reaches the write; look at `diff -u` of the two; then `write`, which edits only when the body
+still reads as `map.before.md` and fails unless it reads back as `map.after.md` (equal as the slot's
+`body-matches` says: byte for byte under `body-fidelity: exact`, as its notes state under
+`normalised`).
 
-    scripts/spoolway/issue-body.sh read <map> <owner/repo> "$SPOOLWAY_SCRATCH/map.before.md" \
+    scripts/spoolway/issue-body.sh read <map> <container> "$SPOOLWAY_SCRATCH/map.before.md" \
       && cp "$SPOOLWAY_SCRATCH/map.before.md" "$SPOOLWAY_SCRATCH/map.after.md"
     # edit map.after.md only, then look at diff -u of the two
-    scripts/spoolway/issue-body.sh write <map> <owner/repo> "$SPOOLWAY_SCRATCH/map.before.md" "$SPOOLWAY_SCRATCH/map.after.md"
+    scripts/spoolway/issue-body.sh write <map> <container> "$SPOOLWAY_SCRATCH/map.before.md" "$SPOOLWAY_SCRATCH/map.after.md"
 
-- Graduate the fog the answer made specifiable into new tickets (create, then wire the blocking
-  edges from the new ticket's side only: a new ticket is blocked by existing ones, never the
+- Graduate the fog the answer made specifiable into new tickets (`create-item`, then wire the blocking
+  edges with `link-items` from the new ticket's side only: a new ticket is blocked by existing ones, never the
   reverse), clearing each graduated patch from Not yet specified. Work the answer shows to sit
   beyond the destination is not fog: create no ticket for it, add a line to the map's Out of scope.
   The named ticket never gets a Decisions-so-far line for that; it is resolved, not ruled out.

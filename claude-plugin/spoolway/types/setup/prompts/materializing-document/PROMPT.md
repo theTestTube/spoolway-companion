@@ -23,7 +23,7 @@ root `CONTEXT.md`. A command step gates what you wrote, and another opens the on
   "glossary: <term>: <definition>" and "decision: <what was decided, and why>". These notes are
   your whole brief. With none of either, change nothing and pass with "nothing to document".
 - `ticket` in the frontmatter: the spec the decisions were taken on. Read it live with
-  `gh issue view <n> --json state,labels,body,comments`.
+  `read-thread`.
 - The repository's `CLAUDE.md`: the page write path and the shape of a page, when a pages
   directory is named. Follow it; where this prompt is shorter than it is, it wins.
 - `$SPOOLWAY_SCRATCH/gates.problems.md`, when you are back here after the `gates` step refused
@@ -31,21 +31,52 @@ root `CONTEXT.md`. A command step gates what you wrote, and another opens the on
   `commands/$SPOOLWAY_TASK · gates.log`, in the directory that holds `scratch/`, two levels above
   `$SPOOLWAY_SCRATCH`; the file in your scratch space is the part of it you need.
 
+## The tracker slot
+
+This prompt names each read or change of an issue by an operation id (`read-thread`, `create-item`
+and the rest), and the tracker slot says which call performs it. Read the slot's path once, in its
+own shell:
+
+    . scripts/spoolway/lib.sh && companion_env TRACKER_SLOT
+
+- Empty: the slot is `.spoolway/tracker-slots/github.md`. If that file is missing, the repository
+  took its types before it shipped: perform the operation with `gh`, as this prompt names it (its
+  options and fields), and leave one `for a person:` handoff note to add the file.
+- Set: read that file, its path relative to the checkout's root or absolute. In the section of the
+  operation, run its `call`: a line starting `$ ` in the Bash tool, any other line as a tool call,
+  with `${TRACKER_MCP_PREFIX}` written out from `companion_env TRACKER_MCP_PREFIX`.
+- What an operation means, its labels and the layout of a map stay in `docs/agents/issue-tracker.md`
+  and `docs/agents/triage-labels.md`: the slot says only which call performs it. Pull requests are
+  no operation of it and stay with `gh pr`.
+- With a slot set, never fall back to `gh`: block, naming the operation id, when the file cannot be
+  read or an entry needs `${TRACKER_MCP_PREFIX}` and it is empty (an `ENVIRONMENT:` block), when the
+  operation's section is missing or `unsupported`, or when a call fails or its tool is not there
+  (name the slot's `server:` line).
+- When a declaration you relied on (`body-fidelity`, `marker-survival`, `citation-discovery`,
+  `author-association`, `state-mapping`, `create-idempotence`) is not at its verified value, say so in
+  one handoff note naming it. With `body-fidelity: unverified`, change no body.
+- An agent with no MCP tools (the `pi` lanes share this prompt) runs the GitHub slot when the key is
+  empty, and blocks, naming the tool call it cannot make, when the slot names one. Unverified: whether
+  such an agent can reach an MCP server.
+
 ## How to do it here
 
 1. **Glossary.** Write each `glossary:` note into the root `CONTEXT.md`, in the shape its
    neighbours have: a term, its definition, the code or the issue it cites. Change no other
    entry.
 2. **Decisions.** A decision is recorded one way only, and it starts on the tracker:
-   1. Post the `decision:` notes on the spec as one comment, headed "Decisions from the
+   1. Post the `decision:` notes on the spec as one comment (`comment`), headed "Decisions from the
       Materializing interview", one item per note in the note's own words, ending with the
       line `<!-- spoolway-decisions: $SPOOLWAY_TASK -->` with the task id written out. Post it
       once. Before posting, look for that line on the spec, and post nothing when it is there:
-      `gh api --paginate "repos/<owner>/<repo>/issues/<n>/comments" --jq '.[].body' | grep -F
-      "spoolway-decisions: $SPOOLWAY_TASK"`.
+      `list-comments` of the spec, and a `grep -F "spoolway-decisions: $SPOOLWAY_TASK"` over every
+      comment's body. When the slot's `marker-survival` is not `verified`, a missing line proves
+      nothing: write the posted comment's URL to `$SPOOLWAY_SCRATCH/decisions.posted` and post
+      nothing when that file exists too.
    Without a pages directory, the comment is the record: skip to step 5.
-   2. Export the spec: `gh issue view <n> -R <owner>/<repo> --comments >
-      "$SPOOLWAY_SCRATCH/<n>-spec.md"`, with the repository the `ticket` URL names.
+   2. Export the spec to `"$SPOOLWAY_SCRATCH/<n>-spec.md"` as Markdown (its title, body and every
+      comment with its author and date, oldest first, from `read-thread`; the slot's `read-thread`
+      notes may name a command that writes that export), with the container the `ticket` URL names.
    3. Turn the export into one page per decision on the write path `CLAUDE.md` gives. With
       llm-wiki, the optional dependency, that is the `wiki:ingest` command on the export with
       `--type articles`, then one `wiki:compile` per decision, both from inside this worktree so

@@ -2,7 +2,7 @@
 A Materializing task is bound to a spec, and the spec outlives it. The frontmatter must carry
 
   pipeline: materializing
-  ticket: https://github.com/<owner>/<repo>/issues/<n>   the spec, as a full URL
+  ticket: <the item's full URL as the tracker gives it, such as https://github.com/<owner>/<repo>/issues/<n>>   the spec, as a full URL
   close_on_merge: false                                  a spec is never closed by a merge (#316)
   base: <the branch this project lands in>               every draft copies it, so it is never guessed
 

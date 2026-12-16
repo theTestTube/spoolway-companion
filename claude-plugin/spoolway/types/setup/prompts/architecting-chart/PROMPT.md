@@ -19,7 +19,7 @@ its first frontier tickets. Everything below narrows the skill to this pipeline.
 - `skip_steps` in the task file's frontmatter: if it names `chart`, change nothing and report a
   pass at once, ignoring the skill's text. Read this first.
 - `ticket` in the frontmatter: the idea issue. Read it live with
-  `gh issue view <n> --json state,labels,body,comments` before the first question. If its live
+  `read-thread` before the first question. If its live
   state contradicts the task body, block and say how.
 - The task body: what the owner wants charted.
 - `$SPOOLWAY_SCRATCH/recall.candidates.md`, when it exists: what the `recall` step found in
@@ -29,11 +29,40 @@ its first frontier tickets. Everything below narrows the skill to this pipeline.
   child tickets, blocking edges and the frontier are expressed here. Without one, tell the owner
   in a handoff note and use the local-markdown tracker the skill defaults to.
 
+## The tracker slot
+
+This prompt names each read or change of an issue by an operation id (`read-thread`, `create-item`
+and the rest), and the tracker slot says which call performs it. Read the slot's path once, in its
+own shell:
+
+    . scripts/spoolway/lib.sh && companion_env TRACKER_SLOT
+
+- Empty: the slot is `.spoolway/tracker-slots/github.md`. If that file is missing, the repository
+  took its types before it shipped: perform the operation with `gh`, as this prompt names it (its
+  options and fields), and leave one `for a person:` handoff note to add the file.
+- Set: read that file, its path relative to the checkout's root or absolute. In the section of the
+  operation, run its `call`: a line starting `$ ` in the Bash tool, any other line as a tool call,
+  with `${TRACKER_MCP_PREFIX}` written out from `companion_env TRACKER_MCP_PREFIX`.
+- What an operation means, its labels and the layout of a map stay in `docs/agents/issue-tracker.md`
+  and `docs/agents/triage-labels.md`: the slot says only which call performs it. Pull requests are
+  no operation of it and stay with `gh pr`.
+- With a slot set, never fall back to `gh`: block, naming the operation id, when the file cannot be
+  read or an entry needs `${TRACKER_MCP_PREFIX}` and it is empty (an `ENVIRONMENT:` block), when the
+  operation's section is missing or `unsupported`, or when a call fails or its tool is not there
+  (name the slot's `server:` line).
+- When a declaration you relied on (`body-fidelity`, `marker-survival`, `citation-discovery`,
+  `author-association`, `state-mapping`, `create-idempotence`) is not at its verified value, say so in
+  one handoff note naming it. With `body-fidelity: unverified`, change no body.
+- An agent with no MCP tools (the `pi` lanes share this prompt) runs the GitHub slot when the key is
+  empty, and blocks, naming the tool call it cannot make, when the slot names one. Unverified: whether
+  such an agent can reach an MCP server.
+
 ## How to do it here
 
 - The owner is at this pane, and this step is theirs: unlike most lanes, you ask. Run the skill's
   chart mode as the interview it describes: name the destination, grill breadth-first for the
-  fog, create the map, create the tickets you can specify and wire their blocking edges. One
+  fog, create the map, create the tickets you can specify (`create-item`) and wire their blocking
+  edges (`link-items`). One
   question at a time, each with your recommended answer. Answer from the code and the issues
   whatever they can answer, and ask only the rest.
 - The interview takes as long as it takes. Nothing wakes you: wait for each answer in the pane.
@@ -46,36 +75,43 @@ its first frontier tickets. Everything below narrows the skill to this pipeline.
 
 **The map's body is written only through a gated call.** `scripts/spoolway/issue-body.sh` reads a
 body byte for byte (never with `--jq .body`, which adds a newline per read, so a body grows an empty
-line per edit) and takes the repository, so the issue need not be this checkout's. Run it from the
-worktree. Chart into `map.after.md`, emptied right after the first read so the body an earlier
-attempt left behind never reaches the write; look at `diff -u` of the two files. The map does not
-exist yet, so the create is gated by hand, every step chained: a read that fails or an idea issue
-that changed leaves the create unrun, and a map that does not read back exactly as written fails the
-call.
+line per edit) and takes the container (the `owner/repo` of a GitHub issue; another tracker spells its
+own), so the issue need not be this checkout's. Run it from the worktree. Chart into `map.after.md`,
+emptied right after the first read so the body an earlier attempt left behind never reaches the
+write; look at `diff -u` of the two files. The map does not exist yet, so the create is gated by
+hand, every step in order: a read that fails or an idea issue that changed leaves the create unrun,
+and a map that does not read back as written fails the call.
 
-    scripts/spoolway/issue-body.sh read <idea> <owner/repo> "$SPOOLWAY_SCRATCH/idea.before.md" \
+    scripts/spoolway/issue-body.sh read <idea> <container> "$SPOOLWAY_SCRATCH/idea.before.md" \
       && : > "$SPOOLWAY_SCRATCH/map.after.md"
     # chart into map.after.md only, then look at diff -u of the two
-    scripts/spoolway/issue-body.sh read <idea> <owner/repo> "$SPOOLWAY_SCRATCH/idea.now.md" \
-      && cmp "$SPOOLWAY_SCRATCH/idea.now.md" "$SPOOLWAY_SCRATCH/idea.before.md" \
-      && url=$(gh issue create -R <owner/repo> --title "<the map's title>" --label wayfinder:map --body-file "$SPOOLWAY_SCRATCH/map.after.md") \
-      && scripts/spoolway/issue-body.sh read "$url" <owner/repo> "$SPOOLWAY_SCRATCH/map.back.md" \
+    scripts/spoolway/issue-body.sh read <idea> <container> "$SPOOLWAY_SCRATCH/idea.now.md" \
+      && cmp "$SPOOLWAY_SCRATCH/idea.now.md" "$SPOOLWAY_SCRATCH/idea.before.md"
+    # only when that held, in the very next call: `create-item` with the map's title, the label
+    # wayfinder:map and "$SPOOLWAY_SCRATCH/map.after.md" as its body file (chained with && after the
+    # cmp when the slot's entry is a `$ ` command); <url> is the URL it answers
+    scripts/spoolway/issue-body.sh read <url> <container> "$SPOOLWAY_SCRATCH/map.back.md" \
       && cmp "$SPOOLWAY_SCRATCH/map.back.md" "$SPOOLWAY_SCRATCH/map.after.md"
 
-Once the map exists, a change to its body is a read, an edit of the copy and a `write`, which edits
-only when the body still reads as the copy taken and fails unless it reads back as written:
+That last `cmp` is the slot's `body-matches` under `body-fidelity: exact`. Under `normalised` a
+difference it finds is judged by the rules the slot's `body-matches` notes state, and one they do
+not allow fails the call. A body read back that equals what was written needs no judging.
 
-    scripts/spoolway/issue-body.sh read <map> <owner/repo> "$SPOOLWAY_SCRATCH/map.before.md" \
+Once the map exists, a change to its body is a read, an edit of the copy and a `write`, which edits
+only when the body still reads as the copy taken and fails unless it reads back as written (equal
+as `body-matches` says, as above):
+
+    scripts/spoolway/issue-body.sh read <map> <container> "$SPOOLWAY_SCRATCH/map.before.md" \
       && cp "$SPOOLWAY_SCRATCH/map.before.md" "$SPOOLWAY_SCRATCH/map.after.md"
     # edit map.after.md only, then look at diff -u of the two
-    scripts/spoolway/issue-body.sh write <map> <owner/repo> "$SPOOLWAY_SCRATCH/map.before.md" "$SPOOLWAY_SCRATCH/map.after.md"
+    scripts/spoolway/issue-body.sh write <map> <container> "$SPOOLWAY_SCRATCH/map.before.md" "$SPOOLWAY_SCRATCH/map.after.md"
 
 - **Research is chart's own work: the research tickets this chart opens on its frontier are
   resolved here, by at most 4 subagents at once.** The skill fires one per `research` ticket:
   start the first four, and start a fifth only after one has finished. A ticket beyond the four
   waits for a free slot; it is never run in a fifth.
-- A subagent resolves its research ticket and nothing more: its answer is a comment on it and
-  it is closed. Give it the rules of this prompt: Conventional Commits, no AI attribution, no
+- A subagent resolves its research ticket and nothing more: its answer is a comment on it
+  (`comment`) and it is closed (`close-item`). Give it the rules of this prompt: Conventional Commits, no AI attribution, no
   closing keyword before an issue, never ask a question, and none of what "Never" below forbids. Tell it too that a package install for
   research goes outside `$SPOOLWAY_SCRATCH` or not at all: a tree installed there swells the
   lane's scratch space, which `collect` must copy before the task is done.

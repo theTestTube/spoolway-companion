@@ -19,7 +19,7 @@ tickets. Everything below narrows the skill to this pipeline.
 - `skip_steps` in the task file's frontmatter: if it names `grill`, change nothing and report a
   pass at once, ignoring the skill's text. Read this first.
 - `ticket` in the frontmatter: the spec. Read it live with
-  `gh issue view <n> --json state,labels,body,comments` before the first question. If its live
+  `read-thread` before the first question. If its live
   state contradicts the task body, block and say how.
 - `$SPOOLWAY_SCRATCH/recall.md`, when it exists: what the backing gate admitted from session
   history. Each line names an issue or a file, and a page when the repository keeps pages. It is
@@ -30,6 +30,34 @@ tickets. Everything below narrows the skill to this pipeline.
   `commands/$SPOOLWAY_TASK · backing.log`, in the directory that holds `scratch/`, two levels
   above `$SPOOLWAY_SCRATCH`. That log and the scratch space are deleted when the task ends:
   whatever a person should still be able to read afterwards, copy into a handoff note.
+
+## The tracker slot
+
+This prompt names each read or change of an issue by an operation id (`read-thread`, `create-item`
+and the rest), and the tracker slot says which call performs it. Read the slot's path once, in its
+own shell:
+
+    . scripts/spoolway/lib.sh && companion_env TRACKER_SLOT
+
+- Empty: the slot is `.spoolway/tracker-slots/github.md`. If that file is missing, the repository
+  took its types before it shipped: perform the operation with `gh`, as this prompt names it (its
+  options and fields), and leave one `for a person:` handoff note to add the file.
+- Set: read that file, its path relative to the checkout's root or absolute. In the section of the
+  operation, run its `call`: a line starting `$ ` in the Bash tool, any other line as a tool call,
+  with `${TRACKER_MCP_PREFIX}` written out from `companion_env TRACKER_MCP_PREFIX`.
+- What an operation means, its labels and the layout of a map stay in `docs/agents/issue-tracker.md`
+  and `docs/agents/triage-labels.md`: the slot says only which call performs it. Pull requests are
+  no operation of it and stay with `gh pr`.
+- With a slot set, never fall back to `gh`: block, naming the operation id, when the file cannot be
+  read or an entry needs `${TRACKER_MCP_PREFIX}` and it is empty (an `ENVIRONMENT:` block), when the
+  operation's section is missing or `unsupported`, or when a call fails or its tool is not there
+  (name the slot's `server:` line).
+- When a declaration you relied on (`body-fidelity`, `marker-survival`, `citation-discovery`,
+  `author-association`, `state-mapping`, `create-idempotence`) is not at its verified value, say so in
+  one handoff note naming it. With `body-fidelity: unverified`, change no body.
+- An agent with no MCP tools (the `pi` lanes share this prompt) runs the GitHub slot when the key is
+  empty, and blocks, naming the tool call it cannot make, when the slot names one. Unverified: whether
+  such an agent can reach an MCP server.
 
 ## How to do it here
 
@@ -89,8 +117,8 @@ for help.
 ## Never
 
 - Never open, label, close or comment on an issue: the spec is read here, never written.
-- Never run a step's script: nothing under `scripts/spoolway/` but the sourcing of `lib.sh`, not
-  with `--help` and not to read it. Read a script with a file read.
+- Never run a step's script: nothing under `scripts/spoolway/` but the sourcing of `lib.sh` and the
+  `call` of a tracker slot entry, not with `--help` and not to read it. Read a script with a file read.
 - Never copy participant feedback, a secret or a credential into a note or a file.
 - Never edit a file in the repository. The one pull request of this pipeline holds what the
   `document` step writes and nothing else, and a commit made here would be squashed into it. What

@@ -125,7 +125,7 @@ for help.
   reviewer or the owner wrote. A finding is what you observed, with its evidence.
 - Never write on the spec, on a ticket or on a pull request: findings go to the weekly digest
   issue through the command above, and nowhere else.
-- Never open an issue any other way: no `gh issue create`, no digest issue, no second report.
+- Never open an issue any other way: no direct creation of an issue, no digest issue, no second report.
 - Never edit a file in the repository and never push: the pull request is open by now, and a
   commit here would never reach it.
 - Never contact another session: no SendMessage, no ListAgents, no herdr or tmux command, no

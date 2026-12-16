@@ -3,7 +3,7 @@ A Feeding-back task is the weekly batch, bound to the week's digest issue, and t
 that issue after the counts and opens the next week's. The frontmatter must carry
 
   pipeline: feeding-back
-  ticket: https://github.com/<owner>/<repo>/issues/<n>   the week's digest issue, as a full URL
+  ticket: <the item's full URL as the tracker gives it, such as https://github.com/<owner>/<repo>/issues/<n>>   the week's digest issue, as a full URL
   base: <the repository's default branch>               a task with no base is refused
   close_on_merge: false                                  the digest is bound without the close-on-merge label
 

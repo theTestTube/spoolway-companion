@@ -169,7 +169,8 @@ Whether the tracker answers for an item.
   one.
 - **Used by**: `merge.sh` (`requires_state`, the wait for the closing workflow), `feeding-back.sh`
   (a merge target must be open; the processed digest), `materializing-bind.sh`, `tracker.sh`
-  (`tracker_close_issue` reads the state back).
+  (`tracker_close_issue` reads the state back), and the `feeding-back-intake` prompt (which routed
+  issues are now closed).
 - **Shell**: `<provider> read-state <ref>`
 
 ```json
@@ -296,11 +297,17 @@ three ids, because the gate is built from them.
   `write-body` and `body-matches` answer 69 and name the declaration on stderr (open problem 1).
 - **Used by**: `tracker.sh` (`tracker_read_body`, `tracker_write_body`), `issue-body.sh`, `dod.sh`
   (`criteria`, `apply`), and through `issue-body.sh` the `architecting-chart`,
-  `architecting-resolve` and `architecting-spec` prompts. `feeding-back.sh` reads a participant body
+  `architecting-resolve` and `architecting-spec` prompts; the `architecting-artifact` prompt names
+  `read-body` and `write-body` for its one Notes line. `feeding-back.sh` reads a participant body
   (`refuse_participant_text`) and needs no exactness.
 - **Lanes**: a slot's entry for these three is a shell command that moves files, usually
   `issue-body.sh`; never a tool call that makes the lane copy a body through its own context, which
-  cannot be byte-exact.
+  cannot be byte-exact. The `architecting-chart`, `architecting-resolve` and `architecting-spec`
+  prompts call `issue-body.sh` themselves whatever the slot says, and `issue-body.sh` delegates to
+  the shell provider when `TRACKER_PROVIDER` is set. Where a lane checks that a body reads back as
+  it wrote it, it does so with the `body-matches` entry of the slot: byte for byte under `exact`,
+  and as the provider's `notes` state under `normalised`. With `unverified` it blocks before it
+  writes, naming `body-fidelity`.
 - **Shell**:
   `<provider> read-body <ref> <file>`,
   `<provider> write-body <ref> <body-file>`,
@@ -317,8 +324,8 @@ three ids, because the gate is built from them.
 - **Failure**: the tracker refused it. A caller does not assume the comment was not posted when it
   gets no answer: it looks for its marker.
 - **Used by**: `feeding-back.sh` (`post_once`, `apply`, `reply`, `write_origins`), `findings.sh`,
-  `dod.sh` (`apply`), `merge.sh` (`close_run_reports`), and the `architecting-resolve` and
-  `materializing-document` prompts.
+  `dod.sh` (`apply`), `merge.sh` (`close_run_reports`), and the `architecting-chart`,
+  `architecting-resolve`, `materializing-document` and `materializing-triage` prompts.
 - **Shell**: `<provider> comment <ref> <body-file>`
 
 ```json
@@ -335,7 +342,7 @@ three ids, because the gate is built from them.
   and reads the labels back.
 - **Used by**: `tracker.sh` (`tracker_close_issue` removes the queue-state labels),
   `feeding-back.sh` (`ready-for-human`, the participant labels), and the `materializing-tickets`
-  prompt (`ready-for-agent` and the category).
+  (`ready-for-agent` and the category) and `materializing-triage` prompts.
 - **Shell**: `<provider> edit-labels <ref> [--add <label>]... [--remove <label>]...`
 
 ### close-item
@@ -450,8 +457,9 @@ How many items are children of an item.
 - **Failure**: as `search-items`.
 - **Used by**: `feeding-back.sh` (`open_reports`: the open `run-report` items; `carry_participants`:
   the open items with their labels, `createdAt` and `stateReason`), and the `feeding-back-intake`
-  (open run reports, the participant items, those created since the digest) and
-  `materializing-tickets` (the children of the spec) prompts.
+  (open run reports, the participant items, those created since the digest),
+  `materializing-tickets` (the children of the spec) and `developing-implement` (the tickets of a
+  spec) prompts.
 - **Shell**: `<provider> list-items (<container> | --child-of <ref>) [--state ...] [--label ...]... [--created-since ...] [--limit <n>] [--with-body]`
 
 `list-items acme/widgets --state all --label bug --created-since 2026-12-01`:
@@ -628,9 +636,14 @@ companion ships the contract and the caller side.
 ## The lane seam
 
 A lane (an `agent: claude` step) reaches the operations through a **slot file**: a Markdown file that
-maps each operation id to the call that performs it, usually a tool of an MCP server. A lane of
-another agent reaches the tracker only through the scripts it runs, so through the shell seam;
-whether such an agent can read a slot file is not decided here.
+maps each operation id to the call that performs it, usually a tool of an MCP server.
+
+A lane of another agent (`agent: pi`) shares its prompt with the Claude lanes, so it reads the same
+section of the prompt, and it may have no MCP tools. It then uses the default slot, which needs none,
+when `TRACKER_SLOT` is empty, and blocks, naming the operation id and the tool call it cannot make,
+when `TRACKER_SLOT` names a slot whose entry is a tool call. A `$ ` entry it can run. Unverified:
+whether such an agent can reach an MCP server at all; until that is measured, a tracker other than
+GitHub reaches it only through the scripts it runs, so through the shell seam.
 
 - `TRACKER_SLOT` in `.spoolway/companion.env`: the path of the slot file, relative to the root of the
   checkout, or absolute.
@@ -643,12 +656,33 @@ whether such an agent can read a slot file is not decided here.
   companion_env TRACKER_SLOT`).
 
 **Unset or empty `TRACKER_SLOT`**: the tracker is GitHub through `gh`, the behaviour every lane has
-without a slot.
+without a slot. The companion ships that behaviour as the **default slot**, the slot file
+`.spoolway/tracker-slots/github.md` (`claude-plugin/spoolway/types/setup/tracker-slots/github.md` in the companion), written
+to every consumer by the types like any path no pipeline owns, so a lane with an empty key reads that
+file. A consumer whose `.spoolway/types.subset` was written before it shipped does not have the file
+until the setup skill reconciles the subset and the types are taken again. A lane that finds it
+missing with the key empty is on an unconfigured GitHub consumer: it does not block and does not
+fail. It performs the operation with `gh` as the prompt's own wording and options say (the
+operation id, the options and the fields it names), and leaves one handoff note, starting
+`for a person:`, that `.spoolway/tracker-slots/github.md` is missing from the types the repository
+took and that the setup skill adds it. The never-fall-back rule below is for a key that names a slot.
 
-**The slot complements the consumer's tracker doc.** The prompts of Architecting defer to
-`docs/agents/issue-tracker.md` ("Wayfinding operations") and `materializing-triage` to
-`docs/agents/triage-labels.md`. What an operation means, which labels the tracker uses and how a map
-is laid out stay in those documents. The slot says only which call performs each operation.
+**The slot complements the consumer's tracker doc, and neither replaces the other.** The prompts of
+Architecting defer to `docs/agents/issue-tracker.md` ("Wayfinding operations") and
+`materializing-triage` to `docs/agents/triage-labels.md`.
+
+- The tracker doc wins on meaning: what an operation is for, which labels the tracker uses and what
+  each label means, how a map, its tickets, its blocking edges and its frontier are laid out, and
+  how a ticket is claimed. A label string comes from the doc, never from a slot file.
+- The slot wins on the call: which tool or command performs an operation id, how its inputs are
+  spelled and how its answer is read. Where the doc spells a call itself (a `gh` command, say) and
+  `TRACKER_SLOT` is set, the slot's entry is the one a lane runs and the doc's meaning still governs.
+- The two never conflict on a fact the other owns. A slot entry that cannot give what the doc asks
+  for (a state the doc names, a relation the tracker lacks) is `unsupported` in the slot, and the
+  lane blocks.
+
+The prompts that use an operation carry one identical section, "The tracker slot", which says this in
+short, and the slot file's own `Declarations` and entries do the rest.
 
 **What a lane does when it cannot.** It blocks, naming the operation id, in a handoff note, and never
 falls back to `gh`, which would act on the wrong tracker. It blocks when:
@@ -703,9 +737,11 @@ Prose: what tracker and server this maps, in whatever words.
   left out. `capabilities` has no section: `Declarations` is the slot's `capabilities`. The
   `Declarations` section is required. Other sections after them are ignored.
 - Inputs are written `<name>` after the names under each operation: `<ref>`, `<container>`,
-  `<number>`, `<title>`, `<text>`, `<label>`, `<reason>`, `<kind>`, `<other>`, `<target>`,
-  `<marker>`, `<state>`, `<limit>`, `<since>`, `<dir>`. A comment or body input is the content of
-  the file the lane wrote.
+  `<number>`, `<title>`, `<text>`, `<in>`, `<label>`, `<reason>`, `<kind>`, `<other>`,
+  `<other-container>`, `<other-number>`, `<target>`, `<marker>`, `<state>`, `<limit>`, `<since>`,
+  `<dir>`, and for a file `<file>`, `<body-file>`, `<comment-file>`, `<before>`, `<after>`.
+  `<container>` and `<number>` are those of `<ref>`, and `<other-container>` and `<other-number>`
+  those of `<other>`. A comment or body input is the content of the file the lane wrote.
 - A `call` block holds one step per line, in order. A line that starts `$ ` is a shell command for the
   Bash tool; any other line is a tool call. A later step may use a field of an earlier answer,
   written `<answer.field>`.
@@ -836,5 +872,6 @@ Four rules hold for every caller:
 - It takes no destructive step (a close, a label removal, a tie between items) on evidence that a
   declaration leaves unverified.
 - A 69 is a failure naming the operation, except for `link-item-to-code`.
-- With none of the keys set there is no provider and no slot file, so there is no declaration to
-  read: the callers use `gh`.
+- With none of the keys set there is no provider, and the lanes read the default slot, whose
+  declarations are GitHub's reference behaviour (all at their verified values, `create-idempotence`
+  `none`): the callers use `gh`.
