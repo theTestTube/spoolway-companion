@@ -363,8 +363,9 @@ file_report() {
   fi
 
   local url
-  # The body holds the run id, so a provider that can key a create by it does not open two.
-  if ! tracker_create_item "$REPORT_REPO" "run report: $pipeline · $task · $run" "$body" "$run" "${labels[@]}"; then
+  # A provider that can key a create by this marker does not open two reports for a run. The marker is not the bare run id:
+  # other items of the run (the next digest) name it too, and would be taken for the report.
+  if ! tracker_create_item "$REPORT_REPO" "run report: $pipeline · $task · $run" "$body" "spoolway-run-report: $run" "${labels[@]}"; then
     echo "REFUSED: $REPORT_REPO did not take the report: $tracker_error" >&2
     exit 2
   fi

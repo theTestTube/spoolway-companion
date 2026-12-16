@@ -32,7 +32,7 @@ check() { if eval "$2"; then pass "$1"; else fail "$1" "${3:-}"; fi; }
 mkdir -p "$work/bin" "$work/state"
 cp "$repo/tests/fake-tracker.sh" "$work/bin/fake-tracker"
 cp "$repo/tests/fake-gh.sh" "$work/bin/gh-real"
-# A `gh` that fails the suite when it is asked for an issue: an issue route, an API route under
+# A `gh` that fails the suite when it is asked for an issue: an issue route, `api user`, an API route under
 # /issues, or a repository resolution (merge asks the last for its code repository, and says so).
 cat > "$work/bin/gh" <<'FAKE'
 #!/bin/sh
@@ -41,7 +41,7 @@ illegal() { echo "gh $*" >> "$GH_ILLEGAL"; echo "the suite's gh was asked an iss
 case "$1 $2" in
   "issue "*) illegal "$@" ;;
   "repo view") [ -n "${GH_ALLOW_REPO_VIEW:-}" ] || illegal "$@" ;;
-  "api "*) case "$2" in repos/*/issues | repos/*/issues/*) illegal "$@" ;; esac ;;
+  "api "*) case "$2" in user | repos/*/issues | repos/*/issues/*) illegal "$@" ;; esac ;;
 esac
 exec "$GH_REAL" "$@"
 FAKE
@@ -169,6 +169,32 @@ fail_op read-state fail-environment
 modcall "tracker_read_state $U/7; echo \"\$tracker_error\""
 check "an ENVIRONMENT failure keeps its line" 'grep -q "^ENVIRONMENT: no credential for the tracker is set" "$work/out"' "$(said)"
 rm "$state/fail.read-state"
+
+# create-item: the answer's `created` is a boolean and is read as one. A second create under one marker
+# is answered `created: false`, which a `// true` would read as true.
+reset_state
+printf 'a body that holds <!-- m1 -->\n' > "$work/b.md"
+modcall "tracker_create_item org/project t '$work/b.md' m1 x && echo \"\$tracker_created\" && tracker_create_item org/project t '$work/b.md' m1 x && echo \"\$tracker_created \$tracker_url\""
+check "create-item: the first create reports created true, a second one under the same marker reports false and the earlier URL" \
+  '[ $rc -eq 0 ] && [ "$(sed -n 1p "$work/out")" = true ] && [ "$(sed -n 2p "$work/out")" = "false $U/101" ] && [ "$(jq length "$state/items.json")" = 1 ]' "$(said)"
+printf 'a body with no marker\n' > "$work/b.md"
+modcall "tracker_create_item org/project t '$work/b.md' m2 x"
+check "create-item: a body that does not hold the marker is given a hidden line of it, for a provider that looks for it" \
+  '[ $rc -eq 0 ] && item_body 102 | grep -qxF "<!-- m2 -->" && item_body 102 | grep -q "^a body with no marker"' "$(said)"
+cat > "$work/bin/raw-provider" <<'FAKE'
+#!/bin/sh
+case "$1" in capabilities) echo '{}' ;; *) printf '%s\n' "$RAW_ANSWER" ;; esac
+FAKE
+chmod +x "$work/bin/raw-provider"
+export TRACKER_PROVIDER="$work/bin/raw-provider"
+for answer in '{"url":"https://x/1","number":1}' '{"url":"https://x/1","number":1,"created":"false"}' '{"url":"https://x/1","number":1,"created":null}'; do
+  RAW_ANSWER=$answer modcall "tracker_create_item org/project t '$work/b.md' '' x; echo \"rc=\$? url=\$tracker_url\""
+  check "create-item: an answer whose created is not a boolean ($answer) is a failure with no URL, never a guess" \
+    'grep -q "^rc=1 url=$" "$work/out"' "$(said)"
+done
+RAW_ANSWER='{"url":"https://x/1","number":1,"title":"t","body":"b","labels":[]}' modcall "tracker_read_thread https://x/1 state; echo \"rc=\$?\""
+check "read-thread: an answer with no state is a failure, not an open item" 'grep -q "^rc=1$" "$work/out"' "$(said)"
+use_provider
 
 # A provider that reads its stdin cannot eat the input of a caller's loop.
 cat > "$work/bin/greedy-provider" <<'FAKE'

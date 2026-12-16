@@ -272,16 +272,17 @@ tracker_project_name() {
   printf '%s\n' "$name"
 }
 
-# tracker_read_state <ref> [<jq filter>]: the state of an item. Returns 0, setting
+# tracker_read_state <ref> [<jq filter> [<repo>]]: the state of an item. Returns 0, setting
 # `tracker_item_state` (`OPEN` or `CLOSED`; empty when `gh` answered none) and `tracker_item_reason`
 # (`COMPLETED`, `NOT_PLANNED`, `REOPENED` or empty); 1, with `tracker_error`, when it cannot be read
 # or a provider's state is neither of the two values. The filter is `gh`'s and the default is
-# `.state // empty`; a provider's answer is not filtered.
+# `.state // empty`; a provider's answer is not filtered. A bare number is named by its <repo>.
 tracker_read_state() {
   local filter="${2:-.state // empty}" out err
   tracker_item_state= tracker_item_reason= tracker_error=
   if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
-    _tracker_call read-state "$1" || return 1
+    _tracker_ref "$1" "${3:-}" || return 1
+    _tracker_call read-state "$_tracker_ref_text" || return 1
     out=$(jq -r '.state // ""' <<< "$tracker_out" 2> /dev/null) || out=
     case $out in
       OPEN | CLOSED) ;;
@@ -295,7 +296,7 @@ tracker_read_state() {
     return 0
   fi
   err=$(mktemp)
-  if ! out=$(gh issue view "$1" --json state --jq "$filter" < /dev/null 2> "$err"); then
+  if ! out=$(gh issue view "$1" ${3:+--repo "$3"} --json state --jq "$filter" < /dev/null 2> "$err"); then
     tracker_error=$(cat "$err")
     rm -f "$err"
     return 1

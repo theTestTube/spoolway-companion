@@ -34,7 +34,8 @@ if ! declare -F companion_env > /dev/null; then
   . "$tracker_lib"
 fi
 
-tracker_url= tracker_created= tracker_doc= tracker_children=
+tracker_url= tracker_created= tracker_doc= tracker_children= tracker_text= tracker_labels= tracker_login= tracker_assoc=
+tracker_source_comment= _tracker_close_word= tracker_close_error=
 
 # --- Issue operations ---------------------------------------------------------------------------
 
@@ -48,25 +49,28 @@ tracker_code_host_ref() {
   printf '%s#%s\n' "$tracker_ref_container" "$tracker_ref_number"
 }
 
-# tracker_read_thread <ref> <fields>: the item as one JSON document, into `tracker_doc`: `gh issue
-# view --json <fields>` (a comma-separated list of `gh`'s fields), or a provider's `read-thread`,
-# which answers the same keys. Fails, with `tracker_error`, when it cannot be read.
+# tracker_read_thread <ref> <fields> [<repo>]: the item as one JSON document, into `tracker_doc`:
+# `gh issue view --json <fields>` (a comma-separated list of `gh`'s fields), or a provider's
+# `read-thread`, which answers the same keys. A bare number is named by its <repo>. Fails, with
+# `tracker_error`, when it cannot be read.
 tracker_read_thread() {
   local err state
   tracker_doc= tracker_error=
   if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
-    _tracker_call read-thread "$1" || return 1
+    _tracker_ref "$1" "${3:-}" || return 1
+    _tracker_call read-thread "$_tracker_ref_text" || return 1
     if ! jq -e 'type == "object"' > /dev/null 2>&1 <<< "$tracker_out"; then
       tracker_error="TRACKER_PROVIDER answered \`read-thread\` with no JSON object"
       return 1
     fi
-    state=$(jq -r '.state // "OPEN"' <<< "$tracker_out")
+    # A missing state is not an open item: a provider never guesses one, nor does this read.
+    state=$(jq -r '.state // ""' <<< "$tracker_out")
     case $state in OPEN | CLOSED) ;; *) tracker_error="TRACKER_PROVIDER answered \`read-thread\` with the state \`$state\`, neither OPEN nor CLOSED"; return 1 ;; esac
     tracker_doc=$tracker_out
     return 0
   fi
   err=$(mktemp)
-  if ! tracker_doc=$(gh issue view "$1" --json "$2" < /dev/null 2> "$err"); then
+  if ! tracker_doc=$(gh issue view "$1" ${3:+--repo "$3"} --json "$2" < /dev/null 2> "$err"); then
     tracker_doc=
     tracker_error=$(cat "$err")
     rm -f "$err"
@@ -101,19 +105,21 @@ tracker_count_children() {
   tracker_children=$out
 }
 
-# tracker_comment <ref> <body-file>: posts the file as a comment on the item. Sets `tracker_url`
-# to the comment's address, empty when the tracker gave none. Fails, with `tracker_error`, when it
-# was refused; a caller that gets no answer does not take the comment for not posted.
+# tracker_comment <ref> <body-file> [<repo>]: posts the file as a comment on the item; a bare number
+# is named by its <repo>. Sets `tracker_url` to the comment's address, empty when the tracker gave
+# none. Fails, with `tracker_error`, when it was refused; a caller that gets no answer does not take
+# the comment for not posted.
 tracker_comment() {
   local out err
   tracker_url= tracker_error=
   if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
-    _tracker_call comment "$1" "$(_tracker_abs "$2")" || return 1
+    _tracker_ref "$1" "${3:-}" || return 1
+    _tracker_call comment "$_tracker_ref_text" "$(_tracker_abs "$2")" || return 1
     tracker_url=$(jq -r '.url // empty' <<< "$tracker_out" 2> /dev/null || true)
     return 0
   fi
   err=$(mktemp)
-  if ! out=$(gh issue comment "$1" --body-file "$2" < /dev/null 2> "$err"); then
+  if ! out=$(gh issue comment "$1" ${3:+--repo "$3"} --body-file "$2" < /dev/null 2> "$err"); then
     tracker_error=$(cat "$err")
     rm -f "$err"
     return 1
@@ -247,36 +253,61 @@ tracker_find_by_body() {
   tracker_url=$out
 }
 
-# tracker_create_item <container> <title> <body-file> <marker> [<label>...]: opens an item with the
-# labels, into `tracker_url` (its address) and `tracker_created` (`true`, or `false` when the
-# marker found an earlier item and nothing was written). <marker> is a string the body holds, or
-# empty. A provider whose `create-idempotence` is not `keyed` does not promise it, which is
-# named on stderr: the caller keeps the search it makes before it creates. Fails, with
-# `tracker_error`, when it was refused; a caller that gets no answer does not take the item for not
-# created.
+# tracker_create_item [--body-first] <container> <title> <body-file> <marker> [<label>...]: opens an
+# item with the labels, into `tracker_url` (its address) and `tracker_created` (`true`, or `false`
+# when the marker found an earlier item and nothing was written). <marker> is a string the body
+# holds, or empty. With a provider a body that does not hold it is given a hidden line `<!--
+# <marker> -->` after its text, since the provider looks for the string in the bodies of the
+# container, so a marker names what is created (one run report, one routed group) and never a text
+# the other items of a run share. A provider whose `create-idempotence` is not `keyed` does not
+# promise it, which is named on stderr: the caller keeps the search it makes before it creates.
+# `--body-first` only puts the body file before the labels in the `gh` command line, for a caller
+# whose command line was that. Fails, with `tracker_error`, when it was refused; a caller that gets
+# no answer does not take the item for not created.
 tracker_create_item() {
-  local container=$1 title=$2 file=$3 marker=$4 out err label
+  local body_first=no
+  if [ "${1:-}" = --body-first ]; then body_first=yes; shift; fi
+  local container=$1 title=$2 file=$3 marker=$4 out err label sent created rc=0
   local -a args=()
   shift 4
   tracker_url= tracker_created= tracker_error=
   if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
+    sent=$file
+    if [ -n "$marker" ] && ! grep -qF -- "$marker" "$file"; then
+      sent=$(mktemp) || { tracker_error="ENVIRONMENT: a temporary file could not be created"; return 1; }
+      { cat "$file"; printf '\n<!-- %s -->\n' "$marker"; } > "$sent"
+    fi
     [ -z "$marker" ] || args+=(--marker "$marker")
     for label in "$@"; do args+=(--label "$label"); done
     _tracker_declare create-idempotence
     [ "$tracker_declared" = keyed ] \
       || _tracker_note create-idempotence "create-idempotence of TRACKER_PROVIDER is $tracker_declared: a create run again after an unread outcome may open a second item, so the search made before it stays"
-    _tracker_call create-item "$container" "$title" "$(_tracker_abs "$file")" ${args[@]+"${args[@]}"} || return 1
+    _tracker_call create-item "$container" "$title" "$(_tracker_abs "$sent")" ${args[@]+"${args[@]}"} || rc=$?
+    [ "$sent" = "$file" ] || rm -f "$sent"
+    [ "$rc" = 0 ] || return 1
     tracker_url=$(jq -r '.url // empty' <<< "$tracker_out" 2> /dev/null || true)
     if [ -z "$tracker_url" ]; then
       tracker_error="TRACKER_PROVIDER answered \`create-item\` with no url"
       return 1
     fi
-    tracker_created=$(jq -r '.created // true' <<< "$tracker_out" 2> /dev/null || echo true)
+    # `// true` would read an answer of `false` as true: the boolean is read as the type it is.
+    created=$(jq -r 'if (.created | type) == "boolean" then .created else "" end' <<< "$tracker_out" 2> /dev/null) || created=
+    case $created in
+      true | false) tracker_created=$created ;;
+      *) tracker_url=
+         tracker_error="TRACKER_PROVIDER answered \`create-item\` with no boolean \`created\`"
+         return 1 ;;
+    esac
     return 0
   fi
   for label in "$@"; do args+=(--label "$label"); done
   err=$(mktemp)
-  if ! out=$(gh issue create --repo "$container" --title "$title" ${args[@]+"${args[@]}"} --body-file "$file" 2> "$err"); then
+  if [ "$body_first" = yes ]; then
+    out=$(gh issue create --repo "$container" --title "$title" --body-file "$file" ${args[@]+"${args[@]}"} 2> "$err") || rc=$?
+  else
+    out=$(gh issue create --repo "$container" --title "$title" ${args[@]+"${args[@]}"} --body-file "$file" 2> "$err") || rc=$?
+  fi
+  if [ "$rc" != 0 ]; then
     tracker_error=$(cat "$err")
     rm -f "$err"
     return 1
@@ -440,6 +471,28 @@ tracker_write_body() {
 # tests/spoolway-merge.test.sh fails when the two differ.
 TRACKER_QUEUE_LABELS=(spoolway:in-progress spoolway:review needs-triage needs-info ready-for-agent ready-for-human)
 
+# _tracker_close_reason <completed | "not planned">: sets `_tracker_close_word` to the reason as a
+# provider spells it, or fails, with `tracker_close_error`, for a reason it must not be given: one
+# that is neither, or `not planned` when the provider's `state-mapping` is not verified, which may
+# record it as completed. Nothing is closed in either case.
+_tracker_close_reason() {
+  local word=${1// /-}
+  _tracker_close_word=
+  case $word in
+    completed | not-planned) ;;
+    *) tracker_close_error="the reason \`$1\` is neither completed nor not planned; nothing was closed"; return 1 ;;
+  esac
+  _tracker_declare state-mapping
+  if [ "$tracker_declared" != verified ]; then
+    _tracker_note state-mapping "state-mapping is unverified: a close under the reason \`$word\` is as TRACKER_PROVIDER records it, and only \`completed\` is taken on that footing"
+    if [ "$word" != completed ]; then
+      tracker_close_error="the reason \`$1\` cannot be recorded faithfully: state-mapping of TRACKER_PROVIDER is unverified; nothing was closed"
+      return 1
+    fi
+  fi
+  _tracker_close_word=$word
+}
+
 # tracker_close_issue <url> <completed | "not planned"> <comment> <labels, one per line>: comments on
 # the issue and closes it, removes the queue-state labels among the ones it carries, and reads its
 # state back. Returns 0 when all of it held; 1 when the close was refused, with nothing after it
@@ -455,19 +508,8 @@ tracker_close_issue() {
   tracker_close_error= tracker_state_after=
   tracker_kept_labels=() tracker_kept_errors=()
   if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
-    word=${reason// /-}
-    case $word in
-      completed | not-planned) ;;
-      *) tracker_close_error="the reason \`$reason\` is neither completed nor not planned; nothing was closed"; return 1 ;;
-    esac
-    _tracker_declare state-mapping
-    if [ "$tracker_declared" != verified ]; then
-      _tracker_note state-mapping "state-mapping is unverified: a close under the reason \`$word\` is as TRACKER_PROVIDER records it, and only \`completed\` is taken on that footing"
-      if [ "$word" != completed ]; then
-        tracker_close_error="the reason \`$reason\` cannot be recorded faithfully: state-mapping of TRACKER_PROVIDER is unverified; nothing was closed"
-        return 1
-      fi
-    fi
+    _tracker_close_reason "$reason" || return 1
+    word=$_tracker_close_word
     if [ -n "$comment" ]; then
       file=$(mktemp)
       printf '%s' "$comment" > "$file"
@@ -503,6 +545,378 @@ tracker_close_issue() {
   rm -f "$err"
   tracker_state_after=$(gh issue view "$url" --json state --jq '.state // empty' < /dev/null 2> /dev/null || true)
   [ "${#tracker_kept_labels[@]}" -eq 0 ] && [ "$tracker_state_after" = CLOSED ] || return 2
+}
+
+# --- Reads and writes that name an item by its number and repository ----------------------------
+# What `feeding-back.sh` does to issues of a repository that is not the run's: each function takes
+# the item as a reference (a URL, or a bare number with its <repo>) and issues, for GitHub, the one
+# `gh` command line its caller always did.
+
+# tracker_declaration <name>: sets `tracker_declared` to the value one declaration has for the
+# tracker in use: the provider's when one is set (`unverified`, or `none` for `create-idempotence`,
+# for one it does not make), else GitHub's reference behaviour, every declaration at its verified
+# value. A caller reads it to say it relied on less than the verified behaviour, and to take no
+# destructive step on what it leaves open.
+tracker_declaration() {
+  if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
+    _tracker_declare "$1"
+    return 0
+  fi
+  case $1 in
+    body-fidelity) tracker_declared=exact ;;
+    create-idempotence) tracker_declared=none ;;
+    *) tracker_declared=verified ;;
+  esac
+}
+
+# tracker_whoami: the identity the tracker writes as, into `tracker_login`. For GitHub the login
+# `gh` is authenticated as, which must look like one; a provider's is its own and is taken as long
+# as it is one line of text. Fails, with `tracker_error`, when it cannot be told.
+tracker_whoami() {
+  local out err
+  tracker_login= tracker_error=
+  if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
+    _tracker_call whoami || return 1
+    out=$(jq -r '.login // ""' <<< "$tracker_out" 2> /dev/null) || out=
+    case $out in
+      '' | *[[:cntrl:]]*) tracker_error="TRACKER_PROVIDER answered \`whoami\` with no login of one line"; return 1 ;;
+    esac
+    tracker_login=$out
+    return 0
+  fi
+  err=$(mktemp)
+  if ! out=$(gh api user --jq .login < /dev/null 2> "$err"); then
+    tracker_error=$(cat "$err")
+    rm -f "$err"
+    return 1
+  fi
+  rm -f "$err"
+  if ! printf '%s' "$out" | grep -qE '^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$'; then
+    tracker_error="gh answered \`$out\`, which is no login"
+    return 1
+  fi
+  tracker_login=$out
+}
+
+# tracker_list_open <container> <limit> <fields> <jq filter> [--label <label>] [--title <phrase>]:
+# the open items of the container, through the filter, as text into `tracker_text`: what `gh issue
+# list --state open` prints for `--json <fields> --jq <filter>`, the items being `gh`'s own
+# (`number`, `url`, `title`, `labels`, `createdAt`, `stateReason`). `--title` keeps the items whose
+# title holds the phrase (GitHub's search, then the filter keeps the exact ones); `--label` the
+# ones with the label. A provider's `list-items` or `search-items` answers the same keys, so the
+# filter is the one jq in both. The answer is whole up to <limit>. Fails, with `tracker_error`,
+# when the container cannot be listed.
+tracker_list_open() {
+  local container=$1 limit=$2 fields=$3 filter=$4 label= phrase= err op=list-items
+  shift 4
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --label) label=$2; shift 2 ;;
+      --title) phrase=$2; shift 2 ;;
+      *) tracker_error="tracker_list_open: \`$1\` is no option"; return 64 ;;
+    esac
+  done
+  tracker_text= tracker_error=
+  if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
+    if [ -n "$phrase" ]; then
+      op=search-items
+      _tracker_call search-items "$container" "$phrase" --in title --state open ${label:+--label "$label"} --limit "$limit" || return 1
+    else
+      _tracker_call list-items "$container" --state open ${label:+--label "$label"} --limit "$limit" || return 1
+    fi
+    if ! jq -e 'type == "array"' > /dev/null 2>&1 <<< "$tracker_out"; then
+      tracker_error="TRACKER_PROVIDER answered \`$op\` with no list"
+      return 1
+    fi
+    if ! tracker_text=$(jq -r "$filter" 2>&1 <<< "$tracker_out"); then
+      tracker_error="the answer of TRACKER_PROVIDER could not be read: $tracker_text"
+      tracker_text=
+      return 1
+    fi
+    return 0
+  fi
+  err=$(mktemp)
+  if ! tracker_text=$(gh issue list --repo "$container" --state open ${label:+--label "$label"} --limit "$limit" \
+    ${phrase:+--search "$phrase in:title sort:created-desc"} --json "$fields" --jq "$filter" < /dev/null 2> "$err"); then
+    tracker_text=
+    tracker_error=$(cat "$err")
+    rm -f "$err"
+    return 1
+  fi
+  rm -f "$err"
+}
+
+# tracker_read_labels <ref> [<repo>]: the labels of an item, comma separated, into `tracker_labels`.
+# Fails, with `tracker_error`, when it cannot be read.
+tracker_read_labels() {
+  local err
+  tracker_labels= tracker_error=
+  if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
+    _tracker_ref "$1" "${2:-}" || return 1
+    _tracker_call read-labels "$_tracker_ref_text" || return 1
+    if ! jq -e '.labels | type == "array"' > /dev/null 2>&1 <<< "$tracker_out"; then
+      tracker_error="TRACKER_PROVIDER answered \`read-labels\` with no list of labels"
+      return 1
+    fi
+    tracker_labels=$(jq -r '[.labels[].name] | join(",")' <<< "$tracker_out")
+    return 0
+  fi
+  err=$(mktemp)
+  if ! tracker_labels=$(gh issue view "$1" ${2:+--repo "$2"} --json labels --jq '[.labels[].name] | join(",")' < /dev/null 2> "$err"); then
+    tracker_labels=
+    tracker_error=$(cat "$err")
+    rm -f "$err"
+    return 1
+  fi
+  rm -f "$err"
+}
+
+# tracker_read_state_labels <ref>: the state and the labels of an item in one read for GitHub, into
+# `tracker_item_state` and `tracker_labels` (comma separated). With a provider, `tracker_read_state`
+# and `tracker_read_labels`, so the state is mapped as `tracker_read_state` maps it. Fails, with
+# `tracker_error`, when it cannot be read.
+tracker_read_state_labels() {
+  local out err
+  if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
+    tracker_read_state "$1" || return 1
+    tracker_read_labels "$1"
+    return
+  fi
+  tracker_item_state= tracker_item_reason= tracker_labels= tracker_error=
+  err=$(mktemp)
+  if ! out=$(gh issue view "$1" --json state,labels --jq '[.state, ([.labels[].name] | join(","))] | @tsv' < /dev/null 2> "$err"); then
+    tracker_error=$(cat "$err")
+    rm -f "$err"
+    return 1
+  fi
+  rm -f "$err"
+  tracker_item_state=${out%%$'\t'*}
+  tracker_labels=
+  [ "$out" = "$tracker_item_state" ] || tracker_labels=${out#*$'\t'}
+}
+
+# tracker_author_association <issue url>: the association of the author of an item with the
+# container, into `tracker_assoc`: `OWNER`, `MEMBER` or `COLLABORATOR` for the team, empty for
+# whoever the tracker does not place (a provider that has not verified `author-association` says
+# so on stderr, and an author it cannot place is not the team). Fails, with `tracker_error`, when it
+# cannot be read. It leaves `tracker_doc` as it was.
+tracker_author_association() {
+  local err saved=$tracker_doc
+  tracker_assoc= tracker_error=
+  if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
+    if ! tracker_read_thread "$1" authorAssociation; then tracker_doc=$saved; return 1; fi
+    tracker_assoc=$(jq -r '.authorAssociation // ""' <<< "$tracker_doc")
+    tracker_doc=$saved
+    _tracker_declare author-association
+    [ "$tracker_declared" = verified ] \
+      || _tracker_note author-association "author-association of TRACKER_PROVIDER is $tracker_declared: a text whose author it cannot place is not read as the team's"
+    return 0
+  fi
+  err=$(mktemp)
+  if ! tracker_assoc=$(gh api "repos/${1#https://github.com/}" --jq .author_association < /dev/null 2> "$err"); then
+    tracker_assoc=
+    tracker_error=$(cat "$err")
+    rm -f "$err"
+    return 1
+  fi
+  rm -f "$err"
+}
+
+# tracker_find_own_marker <container> <ref> <login> <marker>: the address of the first comment of the
+# item that <login> wrote and that holds the marker, into `tracker_url`, empty when none does. For
+# GitHub <login> must be one `tracker_whoami` gave. Fails, with `tracker_error`, when the comments
+# cannot be read. A provider that has not verified `marker-survival` is named on stderr: an empty
+# answer is then not proof that the comment was never posted.
+tracker_find_own_marker() {
+  local out err number=${2##*/}
+  tracker_url= tracker_error=
+  if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
+    _tracker_ref "$2" "$1" || return 1
+    _tracker_call list-comments "$_tracker_ref_text" || return 1
+    if ! jq -e 'type == "array"' > /dev/null 2>&1 <<< "$tracker_out"; then
+      tracker_error="TRACKER_PROVIDER answered \`list-comments\` with no list"
+      return 1
+    fi
+    tracker_url=$(jq -r --arg me "$3" --arg m "$4" '[.[] | select((.author.login // "") == $me and ((.body // "") | contains($m))) | .url][0] // empty' <<< "$tracker_out")
+    _tracker_declare marker-survival
+    [ "$tracker_declared" = verified ] \
+      || _tracker_note marker-survival "marker-survival of TRACKER_PROVIDER is $tracker_declared: no comment holding the marker is no proof that none was posted, so this step relies on its own record of what it posted"
+    return 0
+  fi
+  err=$(mktemp)
+  if ! out=$(gh api "repos/$1/issues/$number/comments" --paginate \
+    --jq ".[] | select(.user.login == \"$3\" and (.body | contains(\"$4\"))) | .html_url" < /dev/null 2> "$err"); then
+    tracker_error=$(cat "$err")
+    rm -f "$err"
+    return 1
+  fi
+  rm -f "$err"
+  tracker_url=$(printf '%s\n' "$out" | head -1)
+}
+
+# tracker_find_attended <container> <ref> <login> <team condition>: the address of the first comment
+# of the item that <login> wrote or whose author's association meets the condition (a jq condition
+# on the association, as `IN("OWNER", "MEMBER", "COLLABORATOR")`), into `tracker_url`, empty when
+# none does. Fails, with `tracker_error`, when the comments cannot be read. A provider that has not
+# verified `author-association` is named on stderr: it answers no association, and no author but
+# <login> is then the team.
+tracker_find_attended() {
+  local out err number=${2##*/}
+  tracker_url= tracker_error=
+  if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
+    _tracker_ref "$2" "$1" || return 1
+    _tracker_call list-comments "$_tracker_ref_text" || return 1
+    if ! jq -e 'type == "array"' > /dev/null 2>&1 <<< "$tracker_out"; then
+      tracker_error="TRACKER_PROVIDER answered \`list-comments\` with no list"
+      return 1
+    fi
+    tracker_url=$(jq -r --arg me "$3" "[.[] | select((.author.login // \"\") == \$me or (.authorAssociation | $4)) | .url][0] // empty" <<< "$tracker_out")
+    _tracker_declare author-association
+    [ "$tracker_declared" = verified ] \
+      || _tracker_note author-association "author-association of TRACKER_PROVIDER is $tracker_declared: a text whose author it cannot place is not read as the team's"
+    return 0
+  fi
+  err=$(mktemp)
+  if ! out=$(gh api "repos/$1/issues/$number/comments" --paginate \
+    --jq ".[] | select(.user.login == \"$3\" or (.author_association | $4)) | .html_url" 2> "$err"); then
+    tracker_error=$(cat "$err")
+    rm -f "$err"
+    return 1
+  fi
+  rm -f "$err"
+  tracker_url=$(printf '%s\n' "$out" | grep -E '^https://github\.com/' | head -1 || true)
+}
+
+# tracker_read_body_text <ref> <repo> <file>: the body of an item as text into <file>, not byte for
+# byte (`tracker_read_body` is that): for a caller that only looks for the lines of it. Fails, with
+# `tracker_error`, leaving <file> as it was when it could not be read.
+tracker_read_body_text() {
+  local tmp err
+  tracker_error=
+  tmp=$(mktemp) || { tracker_error="ENVIRONMENT: a temporary file could not be created"; return 1; }
+  if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
+    _tracker_ref "$1" "$2" || { rm -f "$tmp"; return 1; }
+    if ! _tracker_call read-body "$_tracker_ref_text" "$tmp"; then rm -f "$tmp"; return 1; fi
+  else
+    err=$(mktemp)
+    if ! gh issue view "$1" ${2:+--repo "$2"} --json body --jq .body < /dev/null > "$tmp" 2> "$err"; then
+      tracker_error=$(cat "$err")
+      rm -f "$err" "$tmp"
+      return 1
+    fi
+    rm -f "$err"
+  fi
+  cat "$tmp" > "$3" || { rm -f "$tmp"; return 1; }
+  rm -f "$tmp"
+}
+
+# tracker_add_label <ref> <label> [<repo>]: adds the label to the item; the tracker creates none, so
+# a label it lacks is its refusal. Fails, with `tracker_error`, when it was refused.
+tracker_add_label() {
+  local err
+  tracker_error=
+  if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
+    _tracker_ref "$1" "${3:-}" || return 1
+    _tracker_call edit-labels "$_tracker_ref_text" --add "$2" || return 1
+    return 0
+  fi
+  err=$(mktemp)
+  if ! gh issue edit "$1" ${3:+--repo "$3"} --add-label "$2" < /dev/null > /dev/null 2> "$err"; then
+    tracker_error=$(cat "$err")
+    rm -f "$err"
+    return 1
+  fi
+  rm -f "$err"
+}
+
+# tracker_close_item <ref> <completed | "not planned"> [<comment> [<repo>]]: closes the item, after
+# a comment when there is one, and nothing more: no label comes off and the state is not read back
+# (`tracker_close_issue` does all three). A provider that has not verified its state mapping
+# refuses `not planned`, as `tracker_close_issue` does. Fails, with `tracker_error`, when the close
+# was refused.
+tracker_close_item() {
+  local err file
+  tracker_error=
+  if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
+    _tracker_close_reason "$2" || { tracker_error=$tracker_close_error; return 1; }
+    _tracker_ref "$1" "${4:-}" || return 1
+    if [ -n "${3:-}" ]; then
+      file=$(mktemp) || { tracker_error="ENVIRONMENT: a temporary file could not be created"; return 1; }
+      printf '%s' "$3" > "$file"
+      _tracker_call close-item "$_tracker_ref_text" "$_tracker_close_word" "$file" || { rm -f "$file"; return 1; }
+      rm -f "$file"
+    else
+      _tracker_call close-item "$_tracker_ref_text" "$_tracker_close_word" || return 1
+    fi
+    return 0
+  fi
+  err=$(mktemp)
+  if ! gh issue close "$1" ${4:+--repo "$4"} --reason "$2" ${3:+--comment "$3"} < /dev/null > /dev/null 2> "$err"; then
+    tracker_error=$(cat "$err")
+    rm -f "$err"
+    return 1
+  fi
+  rm -f "$err"
+}
+
+# --- What an item or a container is called ------------------------------------------------------
+
+# tracker_parse_container <text>: succeeds when the text is the name of a container of the tracker,
+# setting `tracker_ref_container` and `tracker_ref_owner` (`tracker_ref_url` and `tracker_ref_number`
+# are those of a number the check uses). For GitHub `owner/repo`; a provider's `parse-ref` is asked
+# about `<text>#1`, which it takes for an item of that container, so no operation of the contract is
+# added. Returns 1 when it is not, 2, with `tracker_error`, when a provider could not answer.
+tracker_parse_container() {
+  local rc=0
+  tracker_parse_ref "$1#1" || rc=$?
+  [ "$rc" = 0 ] || return "$rc"
+  if [ "${tracker_ref_container,,}" != "${1,,}" ]; then
+    tracker_ref_url= tracker_ref_container= tracker_ref_owner= tracker_ref_number=
+    return 1
+  fi
+}
+
+# tracker_parse_source <text>: succeeds when the text is the URL of an item, or of a comment on one:
+# the item's canonical URL, then optionally `#` and a fragment. For GitHub the fragment is
+# `issuecomment-<n>`; a provider's comment address is its item's URL with a fragment of letters,
+# digits and `_.=-`. Sets `tracker_ref_*` for the item, and `tracker_source_comment` to `yes` for a
+# comment. Returns 1 when it is neither, 2, with `tracker_error`, when a provider could not answer.
+tracker_parse_source() {
+  local item=${1%%#*} frag= rc=0
+  tracker_source_comment=
+  [ "$item" = "$1" ] || frag=${1#*#}
+  if [ -z "$(companion_env TRACKER_PROVIDER)" ]; then
+    [ -z "$frag" ] || [[ $frag =~ ^issuecomment-[0-9]+$ ]] || return 1
+  else
+    [ -z "$frag" ] || [[ $frag =~ ^[A-Za-z0-9_.=-]+$ ]] || return 1
+  fi
+  [[ $1 != *'#' ]] || return 1
+  tracker_parse_ref "$item" || rc=$?
+  [ "$rc" = 0 ] || return "$rc"
+  if [ "$tracker_ref_url" != "$item" ]; then
+    tracker_ref_url= tracker_ref_container= tracker_ref_owner= tracker_ref_number=
+    return 1
+  fi
+  [ -z "$frag" ] || tracker_source_comment=yes
+}
+
+# tracker_same <a> <b>: whether two containers or owners are the same one: case-insensitively for a
+# provider, whose containers a caller compares so; exactly for GitHub, as it always did.
+tracker_same() {
+  if [ -n "$(companion_env TRACKER_PROVIDER)" ]; then
+    [ "${1,,}" = "${2,,}" ]
+  else
+    [ "$1" = "$2" ]
+  fi
+}
+
+# tracker_closing_reference <text>: succeeds when the text names an item of the tracker right after
+# a closing keyword, which a merge of the code host may act on. GitHub's own forms (`closes #3`, a
+# GitHub issue URL) are the ones `closing_keywords` finds and the caller's, so for GitHub this
+# finds none; with a provider it also finds a keyword before any URL and before `<prefix>#<n>`.
+tracker_closing_reference() {
+  [ -n "$(companion_env TRACKER_PROVIDER)" ] || return 1
+  printf '%s\n' "$1" | grep -Eiq '(^|[^[:alnum:]_])(close[sd]?|fix(e[sd])?|resolve[sd]?):?[[:space:]]+(https?://[^[:space:]]+|[[:alnum:]_.-]*#[0-9]+)'
 }
 
 # tracker_origin_urls [<jq condition> <association>]: reads `gh issue view --json body,comments`

@@ -27,6 +27,7 @@
 #                         `strip-final-newline` or `crlf-to-lf`
 #   marker-drop           present: a comment is stored without its `<!-- spoolway-... -->` lines
 #   container             what `resolve-container` answers (default org/project)
+#   login                 what `whoami` answers (default the fixture's)
 #   fail.<operation>      present: the operation replays the fixture this file names (fail-generic,
 #                         fail-environment, fail-unsupported, fail-not-found); fail.<operation>.<n>
 #                         does so for the item <n> only
@@ -148,7 +149,8 @@ case "$op" in
     c=$(cat "$state/container" 2> /dev/null || echo org/project)
     answer "$(jq -cn --arg c "$c" '{container: $c, owner: ($c | split("/")[0])}')" ;;
 
-  whoami) captured whoami ;;
+  whoami)
+    if [ -f "$state/login" ]; then answer "$(jq -cn --arg l "$(cat "$state/login")" '{login: $l}')"; else captured whoami; fi ;;
 
   item-exists)
     url=$(ref_url "${1:-}") || replay fail-not-found
