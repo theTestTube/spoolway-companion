@@ -57,6 +57,10 @@ own shell:
 
 ## How to do it here
 
+- Before your first edit, read every issue `ticket` or `issues` names with `read-thread`, its
+  comments included, even when the task body looks complete: the body is a copy and the issue may
+  have moved. Leave one handoff note with each issue's state, its number of comments and whether it
+  agrees with the task body. A pass without that note is a step not done.
 - The acceptance criteria are the definition of done. Check each one against what you built.
 - Nobody is at the pane. Never ask a question and never use AskUserQuestion, whatever a skill
   says about agreeing something first: decide, and leave the choice as a handoff note.
