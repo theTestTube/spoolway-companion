@@ -171,10 +171,10 @@ locked() { [ -f "$consumer/$LOCK" ] && cut -f2 "$consumer/$LOCK" | grep -qxF -- 
 
 # template_target <path under templates/>: the consumer path it is copied to.
 template_target() {
-  case "$1" in setup/*) echo ".spoolway/${1#setup/}" ;; github/*) echo ".github/${1#github/}" ;; claude/*) echo ".claude/${1#claude/}" ;; *) echo "$1" ;; esac
+  case "$1" in setup/*) echo ".spoolway/${1#setup/}" ;; github/*) echo ".github/${1#github/}" ;; claude/*) echo ".claude/${1#claude/}" ;; tracker-slots/*) echo ".spoolway/$1" ;; *) echo "$1" ;; esac
 }
 template_source() {
-  case "$1" in .spoolway/*) echo "$templates/setup/${1#.spoolway/}" ;; .github/*) echo "$templates/github/${1#.github/}" ;; .claude/*) echo "$templates/claude/${1#.claude/}" ;; *) echo "$templates/$1" ;; esac
+  case "$1" in .spoolway/tracker-slots/*) echo "$templates/${1#.spoolway/}" ;; .spoolway/*) echo "$templates/setup/${1#.spoolway/}" ;; .github/*) echo "$templates/github/${1#.github/}" ;; .claude/*) echo "$templates/claude/${1#.claude/}" ;; *) echo "$templates/$1" ;; esac
 }
 
 # pipelines_taken: the pipelines this consumer takes, by name: the answer, else the subset or the
@@ -231,6 +231,8 @@ subset_for() {
         else
           echo "$path"
         fi ;;
+      # Every path no pipeline owns, the default tracker slot (.spoolway/tracker-slots/github.md) among
+      # them: the lane prompts that read an issue read it when TRACKER_SLOT is empty.
       *) echo "$path" ;;
     esac
   done
@@ -293,6 +295,8 @@ detect() {
     if env_has "$consumer/$ENV_FILE" "$k"; then say "env $k	$(env_value "$consumer/$ENV_FILE" "$k")"; else say "env $k	missing"; fi
   done
   for f in $(all_targets); do
+    # a tracker slot is the consumer's choice, so it is a fact only once the consumer has copied one
+    case $f in .spoolway/tracker-slots/*) [ -e "$consumer/$f" ] || continue ;; esac
     if [ -e "$consumer/$f" ]; then say "file $f	present"; else say "file $f	missing"; fi
   done
   say "issue-tracker.md	$(tracker_doc)"

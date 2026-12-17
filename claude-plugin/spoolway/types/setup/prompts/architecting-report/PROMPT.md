@@ -108,7 +108,7 @@ for help.
   reviewer or the owner wrote. A finding is what you observed, with its evidence.
 - Never write on the idea issue (the work issue), on a ticket of the map or on a pull request:
   findings go to the weekly digest issue through the command above, and nowhere else.
-- Never open an issue any other way: no `gh issue create`, no digest issue, no second report.
+- Never open an issue any other way: no direct creation of an issue, no digest issue, no second report.
 - Never edit a file in the repository, never commit and never push: this pipeline opens no pull
   request, so nothing here would reach one.
 - Never contact another session: no SendMessage, no ListAgents, no herdr or tmux command, no

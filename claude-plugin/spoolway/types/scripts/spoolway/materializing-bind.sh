@@ -4,7 +4,8 @@
 # differs between consumers is read from .spoolway/companion.env.
 #
 # The `bind` step of the Materializing pipeline: refuses a task that is not bound to an open spec,
-# or that would let a merge close it. Same name in every consumer.
+# or that would let a merge close it. Same name in every consumer. The spec is an issue of the
+# tracker in use: GitHub through `gh`, or the consumer's provider when `TRACKER_PROVIDER` is set.
 #
 # A Materializing task is bound to its spec by `ticket:`, and a spec outlives its task: it closes
 # when its tickets are done, not when one pull request merges. The issue hook withholds the
@@ -28,15 +29,20 @@ if step_skipped "$task_file" bind; then
   exit 1
 fi
 
-if ! command -v gh > /dev/null; then
-  echo "ENVIRONMENT: gh is not on PATH; the spec's state cannot be read" >&2
+if ! tracker_require gh; then
+  echo "ENVIRONMENT: $tracker_needed is not on PATH; the spec's state cannot be read" >&2
   exit 1
 fi
 
 fix="Add it to the task file's frontmatter with the dispatcher stopped, then resume"
 ticket=$(frontmatter_value "$task_file" ticket)
+tracker_error=
 if ! issue_url "$ticket"; then
-  echo "bind: \`ticket:\` is \"$ticket\", not the full URL of the spec's issue (https://github.com/<owner>/<repo>/issues/<n>). $fix" >&2
+  if [ -n "$tracker_error" ]; then
+    echo "ENVIRONMENT: bind: could not check \`ticket:\` \"$ticket\": ${tracker_error#ENVIRONMENT: }" >&2
+    exit 1
+  fi
+  echo "bind: \`ticket:\` is \"$ticket\", not the full URL of the spec's issue (https://github.com/<owner>/<repo>/issues/<n>, or the URL of an item of the tracker in use). $fix" >&2
   exit 1
 fi
 close=$(frontmatter_value "$task_file" close_on_merge | tr '[:upper:]' '[:lower:]')
@@ -44,10 +50,11 @@ if [ "$close" != false ]; then
   echo "bind: the task is bound to the spec $ticket without \`close_on_merge: false\`, so a merged pull request of this task would close the spec. $fix" >&2
   exit 1
 fi
-if ! state=$(gh issue view "$ticket" --json state --jq .state 2>&1); then
-  echo "ENVIRONMENT: bind: could not read the spec $ticket: $state" >&2
+if ! tracker_read_state "$ticket" .state; then
+  echo "ENVIRONMENT: bind: could not read the spec $ticket: ${tracker_error#ENVIRONMENT: }" >&2
   exit 1
 fi
+state=$tracker_item_state
 if [ "$state" != OPEN ]; then
   echo "bind: the spec $ticket is $state, not OPEN. A closed spec is not materialized: reopen it or unqueue this task" >&2
   exit 1

@@ -4,7 +4,7 @@ selects the open run reports labelled P1-high or bug that no Origin list cites; 
 ends there and no agent runs. The frontmatter must carry
 
   pipeline: feeding-back-urgent
-  ticket: https://github.com/<owner>/<repo>/issues/<n>   any issue of the repository that holds the digests, as a full URL
+  ticket: <the item's full URL as the tracker gives it, such as https://github.com/<owner>/<repo>/issues/<n>>   any issue of the repository that holds the digests, as a full URL
   base: <the repository's default branch>               a task with no base is refused
   close_on_merge: false                                  the ticket is bound without the close-on-merge label
 

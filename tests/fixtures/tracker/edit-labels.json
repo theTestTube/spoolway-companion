@@ -1,0 +1,14 @@
+{
+  "command": [
+    "<provider>",
+    "edit-labels",
+    "https://tracker.test/org/project/_workitems/edit/7",
+    "--add",
+    "ready-for-agent",
+    "--remove",
+    "needs-triage"
+  ],
+  "exit": 0,
+  "stdout": "",
+  "stderr": ""
+}

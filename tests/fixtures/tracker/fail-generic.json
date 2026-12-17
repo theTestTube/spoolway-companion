@@ -1,0 +1,9 @@
+{
+  "command": [
+    "<provider>",
+    "<any operation>"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "the tracker refused the call\n"
+}

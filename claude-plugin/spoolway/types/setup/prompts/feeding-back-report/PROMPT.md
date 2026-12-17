@@ -84,7 +84,7 @@ for help.
 - Never put participant text in a handoff note or a run report: no quote and no paraphrase of
   what a tester, a reviewer or the owner wrote.
 - Never write on the digest issue or on an issue the batch routed.
-- Never open an issue any other way: no `gh issue create`, no second report. The command above
+- Never open an issue any other way: no direct creation of an issue, no second report. The command above
   opens the only issue this step may, and it decides whether there is one.
 - Never edit a file in the repository, never commit and never push: this pipeline opens no pull
   request, so nothing here would reach one.

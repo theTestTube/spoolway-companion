@@ -6,12 +6,13 @@ with what it assumes of the consumer. A consumer that fills them in from this pa
 none of the companion's scripts.
 
 Related pages: [multi-repo.md](multi-repo.md) (the `extra-*` steps and `repos`),
-[issue-tracking.md](issue-tracking.md) (the `github.sh` hook) and [setup.md](setup.md) (the setup
+[issue-tracking.md](issue-tracking.md) (the `github.sh` hook), [tracker-slot.md](tracker-slot.md)
+(the contract an issue tracker other than GitHub implements) and [setup.md](setup.md) (the setup
 skill that writes the consumer side).
 
-## The three-tier rule
+## The four-form rule
 
-Every consumer-specific thing takes one of three forms, and only these three:
+Every consumer-specific thing takes one of four forms, and only these four:
 
 1. **A behaviour is a step with a neutral name that calls a consumer script of the same name.**
    The pipeline says *when* (`checks` after `implement`, `extra-handover` before `handover`); the
@@ -25,6 +26,12 @@ Every consumer-specific thing takes one of three forms, and only these three:
 3. **A per-consumer value is one `KEY=value` line in `.spoolway/companion.env`**, and an
    environment variable of the same name wins. This is for values that are the same for every
    task of the project: where reports go, where pages live.
+4. **A tracker operation is served by a slot.** The pipelines read and change issues through a fixed
+   set of neutral operations, each with a stable id ([tracker-slot.md](tracker-slot.md)). An
+   implementation of the contract serves them: a Markdown slot file that maps every operation id to
+   a call, for the lanes, and a provider command, for the shell steps. Choosing the implementation
+   is form 3, three keys of `.spoolway/companion.env`; the form is the contract behind them, which
+   several implementations fill. With none of the keys set, the tracker is GitHub through `gh`.
 
 ## `.spoolway/companion.env`
 
@@ -39,7 +46,11 @@ How the shipped `lib.sh` reads a key (`companion_env <KEY> [<default>]`):
   surrounding single or double quotes. Quote a value whose trailing blank matters.
 - The file is read with `grep` and never sourced: nothing in it runs, and nothing is expanded
   (`$HOME` stays the four characters `$HOME`). A consumer's own script may expand a value it reads.
-- `COMPANION_ENV_FILE` names another file than `<checkout root>/.spoolway/companion.env`.
+- `COMPANION_ENV_FILE` names another file than `<checkout root>/.spoolway/companion.env`. It
+  **replaces** the tracked file: `companion_env` opens the one file and never reads the other, so
+  a key left out of the named file is unset whatever the tracked file says. The named file must hold
+  every key the machine needs, the tracked ones copied in. The variable itself is read from the
+  environment only, never from a `COMPANION_ENV_FILE=` line of either file.
 - With neither variable nor line, the caller's default is used, or nothing. What "nothing" means
   is the key's own, in the table below: some steps pass at once, some fall back to the run's own
   repository, none falls back to a repository or path the companion names.
@@ -67,8 +78,17 @@ is not denied writes while the install is ahead. Any other value, or none, denie
 | `RUN_REPORT_REPO` | `run-report.sh`, the Feeding-back intake (through `run-report.sh repo`) | the report repository, named `[HOST/]OWNER/REPO` as `gh --repo` takes it (a name, not a path or a URL), that run reports are filed in and read from | the run repository, as `gh` reads it from the checkout (`SPOOLWAY_REPO` when set); the step fails when `gh` cannot tell |
 | `FINDINGS_REPO` | `findings.sh` | the repository, named `[HOST/]OWNER/REPO` as above, that holds the open "Weekly digest" issue | the run repository, as above; the step refuses when `gh` cannot tell |
 | `DEVELOPING_PIPELINE` | `materializing-drafts.sh` | the consumer's name for the Developing pipeline it takes in `.spoolway/types.subset`; a draft whose `pipeline:` is another name is refused | `developing` |
+| `TRACKER_SLOT` | the lane prompts, per the slot contract | the Markdown file that maps each tracker operation to a call ([Tracker slot](#tracker-slot)), a path relative to the root or absolute | GitHub through `gh` |
+| `TRACKER_MCP_PREFIX` | the lane prompts, through the slot file | the prefix of the tool names of the installed MCP server, written `${TRACKER_MCP_PREFIX}` in the slot file and never in it as a value | no prefix; a slot entry that needs one blocks the lane |
+| `TRACKER_PROVIDER` | `tracker.sh`, per the slot contract | the command that serves the tracker operations to the shell steps, called `<command> <operation-id> <args...>` like `PAGES_GATE` | GitHub through `gh` |
 
 The `PAGES_*` keys other than `PAGES_DIR` matter only once `PAGES_DIR` is set.
+
+The three `TRACKER_*` keys are two seams: `TRACKER_SLOT` with `TRACKER_MCP_PREFIX` serves the lanes,
+`TRACKER_PROVIDER` the shell steps. Each is chosen on its own, and one left unset stays on GitHub,
+so a consumer on another tracker sets both. They are often private (a path outside the repository,
+the prefix of a server installed on one machine): put them in the file `COMPANION_ENV_FILE` names,
+which holds every key of the machine (see above), not in the tracked file.
 
 `CI_WAIT_SECONDS` (default 2100) and `CI_POLL_SECONDS` (default 30) tune the `ci` step's wait. They
 are read from the environment only, not from `companion.env`; keep the `ci` step's `timeout:` above
@@ -118,8 +138,12 @@ the consumer's: the companion never writes or updates it.
   `frontmatter_has_key`, `step_skipped`, `own_step`, `no_arguments`, `lane_root`, `lane_id`,
   `lane_task_file`, `lane_env`, `lane_scratch`, `require_scratch`, `task_scratch`, `task_base`,
   `task_starts_from`, `task_unchanged`, `branch_base`, `on_branch`, `open_pull_request`,
-  `conventional_title`, `closing_keywords`, `strip_ai_trailer`, `issue_url` and `issue_repo`. Its
-  header comment on each says what it does.
+  `conventional_title`, `closing_keywords`, `strip_ai_trailer`, `issue_url` and `issue_repo`, and the
+  tracker seam it carries: `tracker_parse_ref` (what a reference to an item is, for the tracker in
+  use), `tracker_read_state` (an item's state), `tracker_resolve_container` (the container of the
+  run), `tracker_item_exists`, `tracker_require` and `tracker_project_name`; they report through
+  globals (`tracker_error`, `tracker_item_state`, `tracker_ref_container`, ...), so call them plain,
+  never inside `$( )`. Its header comment on each says what it does.
 
 ### Developing
 
@@ -267,6 +291,37 @@ line per page:
 The prompts' page-writing text runs only when `PAGES_DIR` is set; without it no lane writes a
 page. A page write path such as llm-wiki is an optional dependency.
 
+### Tracker slot
+
+The issues a pipeline reads and changes are reached through neutral operations, and a tracker other
+than GitHub implements them in two places: a slot file for the lanes (`TRACKER_SLOT`,
+`TRACKER_MCP_PREFIX`) and a provider command for the shell steps (`TRACKER_PROVIDER`). The operation
+ids, what each takes and answers, the calling convention and exit statuses of a provider, the
+format of a slot file and the open problems an implementation must declare instead of assuming are
+all in [tracker-slot.md](tracker-slot.md). Pull requests and CI are outside it: the `gh repo view` in
+`merge.sh` deliberately names the code repository, the one the pull requests are in, and is never
+the tracker's container, which a provider names for itself.
+
+With `TRACKER_SLOT` empty the lanes read the default slot the types ship, `.spoolway/tracker-slots/github.md`,
+which maps every operation to the `gh` command the prompts always used. A slot of another tracker
+complements `docs/agents/issue-tracker.md` and `docs/agents/triage-labels.md` and replaces neither:
+those documents say what an operation means, the slot says which call performs it.
+
+A slot for a tracker other than GitHub is a template under `claude-plugin/templates/tracker-slots/`,
+copied once like the other templates: the consumer copies it to
+`.spoolway/tracker-slots/<name>.md`, edits it, owns it, and names it in `TRACKER_SLOT`. The types
+never write that file, and nothing updates the copy: `setup.sh bump` prints a diff when the template
+it was copied from changes, and `setup.sh detect` lists the copy as present once there is one
+(`setup apply` copies none of these, and `detect` does not call one missing, since a slot is the
+consumer's choice). The
+companion ships one: `azure-devops-remote-mcp.md`, for the
+[remote Azure DevOps MCP server](https://learn.microsoft.com/en-us/azure/devops/mcp-server/remote-mcp-server?view=azure-devops),
+which serves Azure DevOps Services only, authenticates with Microsoft Entra ID, and documents no
+parameters, so every argument it passes is marked unverified and every declaration stays at its least
+verified value until a consumer measures it. Its body operations go through `issue-body.sh` and a
+provider (`TRACKER_PROVIDER`): a consumer with that slot and no provider can edit no body. Its
+operations that no documented tool serves are `unsupported` in it.
+
 ## Pass-through frontmatter keys
 
 spoolway's own keys are listed by `spoolway task contract`. These are the companion's, which
@@ -310,8 +365,12 @@ listed and the subset no longer names is deleted.
 
 Nothing is pulled in for you: a pipeline's prompts, its task template and every shipped script its
 steps run (`lib.sh` always, then `ci.sh`, `collect.sh`, `dod.sh`, `pins.sh`, `run-report.sh`,
-`feeding-back.sh`, `findings.sh` as the steps name them) must each be listed. `spoolway pipeline
-check` reports a step whose script or prompt is missing. Without the file, every path is taken.
+`feeding-back.sh`, `findings.sh` as the steps name them) must each be listed. So must the helper
+scripts those call: `tracker.sh` for `merge.sh`, `findings.sh`, `run-report.sh`, `dod.sh`,
+`feeding-back.sh` and `issue-body.sh`, and `issue-body.sh` for the lanes that read or write an issue
+body. A script that sources `tracker.sh` and finds it missing stops, naming the file and this
+file; the `materializing-*` scripts need only `lib.sh`, which carries the part of the tracker
+module they use. `spoolway pipeline check` reports a step whose script or prompt is missing. Without the file, every path is taken.
 The file is the consumer's: `types.sh` never writes it. The setup skill writes it when it is
 missing, and on a bump or `apply` it appends every path the consumer's pipelines make it take and
 the file lacks (the shipped helper scripts a later revision added), keeping the file's own lines

@@ -1,0 +1,12 @@
+{
+  "command": [
+    "<provider>",
+    "close-item",
+    "https://tracker.test/org/project/_workitems/edit/7",
+    "completed",
+    "/path/to/comment-file"
+  ],
+  "exit": 0,
+  "stdout": "",
+  "stderr": ""
+}

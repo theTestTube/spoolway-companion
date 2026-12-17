@@ -35,6 +35,9 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=lib.sh
 . "$here/lib.sh"
+[ -f "$here/tracker.sh" ] || { echo "ENVIRONMENT: scripts/spoolway/tracker.sh is missing beside run-report.sh. Add \`scripts/spoolway/tracker.sh\` to .spoolway/types.subset when the repository has one, run \`/spoolway-companion:spoolway-types\` and commit what it writes" >&2; exit 1; }
+# shellcheck source=tracker.sh
+. "$here/tracker.sh"
 
 REPORT_REPO=
 REPORT_LABEL=run-report
@@ -328,10 +331,11 @@ file_report() {
   fi
 
   local existing
-  if ! existing=$(gh issue list --repo "$REPORT_REPO" --label "$REPORT_LABEL" --state all --search "\"$run\" in:body" --json url --jq '.[0].url // empty' 2>&1); then
-    echo "REFUSED: could not read $REPORT_REPO to check for an earlier report: $existing" >&2
+  if ! tracker_find_by_body "$REPORT_REPO" "$REPORT_LABEL" "$run"; then
+    echo "REFUSED: could not read $REPORT_REPO to check for an earlier report: $tracker_error" >&2
     exit 2
   fi
+  existing=$tracker_url
   if [ -n "$existing" ]; then
     mkdir -p "$scratch"
     echo "$existing" > "$filed"
@@ -341,7 +345,7 @@ file_report() {
 
   mkdir -p "$scratch"
   local body="$scratch/run-report.body.md"
-  local labels=(--label "$REPORT_LABEL")
+  local labels=("$REPORT_LABEL")
   if [ -f "$verdict" ]; then
     cp "$verdict" "$body"
   else
@@ -354,15 +358,18 @@ file_report() {
     } > "$body"
   fi
   if [ -n "$urgent" ]; then
-    labels+=(--label "$URGENT_LABEL")
+    labels+=("$URGENT_LABEL")
     printf '\n## Urgent finding\n\nA lane'\''s judgment, not a measured signal.\n\n%s\n' "$urgent" >> "$body"
   fi
 
   local url
-  if ! url=$(gh issue create --repo "$REPORT_REPO" --title "run report: $pipeline · $task · $run" "${labels[@]}" --body-file "$body" 2>&1); then
-    echo "REFUSED: $REPORT_REPO did not take the report: $url" >&2
+  # A provider that can key a create by this marker does not open two reports for a run. The marker is not the bare run id:
+  # other items of the run (the next digest) name it too, and would be taken for the report.
+  if ! tracker_create_item "$REPORT_REPO" "run report: $pipeline · $task · $run" "$body" "spoolway-run-report: $run" "${labels[@]}"; then
+    echo "REFUSED: $REPORT_REPO did not take the report: $tracker_error" >&2
     exit 2
   fi
+  url=$tracker_url
   echo "$url" > "$filed"
   echo "run-report: filed $url"
 }

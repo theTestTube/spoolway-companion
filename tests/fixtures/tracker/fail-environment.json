@@ -1,0 +1,9 @@
+{
+  "command": [
+    "<provider>",
+    "<any operation>"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "ENVIRONMENT: no credential for the tracker is set\n"
+}

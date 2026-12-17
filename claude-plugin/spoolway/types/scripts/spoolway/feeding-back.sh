@@ -107,6 +107,16 @@
 # refuse to run when a line of a participant issue's body appears in a ledger or in a body they
 # would post.
 #
+# Every issue read and write goes through the tracker module (tracker.sh and the seam in lib.sh):
+# GitHub through `gh`, or the consumer's provider when `TRACKER_PROVIDER` is set (docs/tracker-slot.md),
+# and this script never branches on which. A pull request is not an issue and stays `gh`'s, in the
+# prompts that list them. Where the provider has not verified a declaration this script relies on,
+# the module names it on stderr and the script takes no step that would be wrong without it:
+# `citation-discovery` and `author-association` (an issue is closed, or tied to a mirror, only on
+# what the team wrote and what cites it), `state-mapping` (no participant issue is closed, and a run
+# report is dropped, only under a reason the tracker records faithfully) and `marker-survival` (a
+# comment is posted again only when this step's own record says it was not posted).
+#
 # Exit codes: 0 done or nothing to do; 2 the tracker refused; 64 usage or a block the script
 # will not carry out; 65 the counts do not add up.
 #
@@ -165,29 +175,53 @@ urgent_digest=$scratch/urgent.digest
 err=$scratch/feeding-back.err
 mkdir -p "$scratch"
 
+# item_parts <issue url>: sets `item_repo`, `item_number` and `item_owner` to the container, number
+# and owner of the item as the tracker spells them. Fails when the tracker does not take the text
+# for an item.
+item_parts() {
+  item_repo= item_number= item_owner=
+  tracker_parse_ref "$1" || return 1
+  item_repo=$tracker_ref_container item_number=$tracker_ref_number item_owner=$tracker_ref_owner
+}
+
+# parse_short <container>#<n>: `tracker_parse_ref` for the short form only: a URL is not one. Returns
+# what `tracker_parse_ref` returns.
+parse_short() {
+  case $1 in *://* | '') return 1 ;; esac
+  tracker_parse_ref "$1"
+}
+
+# first_issue_url <text>: the first line of the text that is the URL of an issue of the tracker.
+first_issue_url() {
+  local line
+  while IFS= read -r line; do
+    if issue_url "$line"; then printf '%s\n' "$line"; return 0; fi
+  done <<< "$1"
+  return 1
+}
+
 digest=$(frontmatter_value "$task_file" ticket)
-if ! issue_url "$digest"; then
+if ! issue_url "$digest" || ! item_parts "$digest"; then
   echo "feeding-back: ticket: is not the URL of the digest issue: $digest" >&2
   exit 64
 fi
-digest_repo=$(issue_repo "$digest")
-digest_number=${digest##*/}
+digest_repo=$item_repo digest_number=$item_number digest_owner=$item_owner
 # An urgent run comments on the open weekly digest `select` found, not on the issue the routine's
 # `ticket:` names, which only says which repository holds the digests.
 if [ "$sub" != select ] && [ -s "$urgent_digest" ]; then
   digest=$(head -1 "$urgent_digest")
-  if ! issue_url "$digest"; then
+  if ! issue_url "$digest" || ! item_parts "$digest"; then
     echo "feeding-back: urgent.digest is not the URL of an issue: $digest" >&2
     exit 64
   fi
-  digest_repo=$(issue_repo "$digest")
-  digest_number=${digest##*/}
+  digest_repo=$item_repo digest_number=$item_number digest_owner=$item_owner
 fi
 
 # refuse_closing <text>: a routed issue or comment never carries a closing reference, which a
 # merge would act on; it names an issue as `part of`.
 refuse_closing() {
-  if printf '%s\n' "$1" | grep -Eiq '(^|[^[:alnum:]_])(close[sd]?|fix(e[sd])?|resolve[sd]?):?[[:space:]]+(([[:alnum:]_.-]+/[[:alnum:]_.-]+)?#[0-9]+|https://github\.com/[^[:space:]]+/(issues|pull)/[0-9]+)'; then
+  if printf '%s\n' "$1" | grep -Eiq '(^|[^[:alnum:]_])(close[sd]?|fix(e[sd])?|resolve[sd]?):?[[:space:]]+(([[:alnum:]_.-]+/[[:alnum:]_.-]+)?#[0-9]+|https://github\.com/[^[:space:]]+/(issues|pull)/[0-9]+)' \
+    || tracker_closing_reference "$1"; then
     echo "feeding-back: the text carries a closing reference before an issue; write \`part of\` instead" >&2
     exit 64
   fi
@@ -203,6 +237,7 @@ note() {
 err_line() { head -1 "$err" 2> /dev/null | cut -c1-200 || true; }
 
 URGENT_LABELS=(P1-high bug)
+CLOSING_MARK='<!-- spoolway-feeding-back-closing -->'
 
 # close_report <url> <completed | "not planned"> <comment> <labels, comma separated>: comments,
 # closes and removes the queue-state labels the report carries. Fails, with `err` holding why, when
@@ -237,16 +272,21 @@ report_repo() {
 # open_reports <owner/repo>: one line per open `run-report` issue: its URL, a tab and its labels,
 # comma separated.
 open_reports() {
-  gh issue list --repo "$1" --state open --label run-report --limit 1000 --json url,labels \
-    --jq '.[] | [.url, ([.labels[].name] | join(","))] | @tsv' < /dev/null 2> "$err"
+  if ! tracker_list_open "$1" 1000 url,labels '.[] | [.url, ([.labels[].name] | join(","))] | @tsv' --label run-report; then
+    printf '%s\n' "$tracker_error" > "$err"
+    return 1
+  fi
+  printf '%s\n' "$tracker_text"
 }
 
-# cites <issue-url> <cited-url> <its `gh issue view --json body,comments` file>: whether the team
+# cites <issue-url> <cited-url> <the issue's JSON with its body and comments>: whether the team
 # already cites the URL in an `Origin` list on the issue. Exit 0 yes, 1 no, 2 the tracker refused.
 cites() {
-  local assoc
-  assoc=$(gh api "repos/${1#https://github.com/}" --jq .author_association < /dev/null 2> "$err") || return 2
-  tracker_origin_urls "$TEAM" "$assoc" < "$3" | grep -xF -- "$2" > /dev/null
+  if ! tracker_author_association "$1"; then
+    printf '%s\n' "$tracker_error" > "$err"
+    return 2
+  fi
+  printf '%s\n' "$3" | tracker_origin_urls "$TEAM" "$tracker_assoc" | grep -xF -- "$2" > /dev/null
 }
 
 # origin_citers <url> [team]: the issues that cite the URL in an `Origin` list, as `tracker_citers`
@@ -256,7 +296,7 @@ cites() {
 # for an uncited one.
 origin_citers() {
   if [ -n "${2:-}" ]; then
-    tracker_citers "$1" "${digest_repo%%/*}" "$TEAM" 2> "$err"
+    tracker_citers "$1" "$digest_owner" "$TEAM" 2> "$err"
   else
     tracker_citers "$1" 2> "$err"
   fi
@@ -303,13 +343,15 @@ close_dropped() {
   IFS=, read -ra drop_urls <<< "$1"
   for u in "${drop_urls[@]}"; do
     u=$(printf '%s' "$u" | tr -d ' ')
-    printf '%s\n' "$u" | grep -Eq '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[0-9]+$' || continue
-    if ! read -r state labels < <(gh issue view "$u" --json state,labels --jq '[.state, ([.labels[].name] | join(","))] | @tsv' < /dev/null 2> "$err"); then
+    issue_url "$u" || continue
+    if ! tracker_read_state_labels "$u"; then
+      printf '%s\n' "$tracker_error" > "$err"
       note "$u was not closed as dropped: it could not be read: $(err_line)"
       continue
     fi
+    state=$tracker_item_state labels=$tracker_labels
     [ "$state" = OPEN ] || continue
-    case ",$labels," in *,run-report,*) ;; *) continue ;; esac
+    case ",${labels,,}," in *,run-report,*) ;; *) continue ;; esac
     text=$(printf 'The Feeding-back batch `%s` dropped this run report and closes it as not planned.\n\nReason: %s\n\nBatch digest: %s' "$run" "$2" "$digest")
     refuse_closing "$text"
     if close_report "$u" "not planned" "$text" "$labels"; then
@@ -323,25 +365,26 @@ close_dropped() {
 
 # post_once <body file> <marker> <posted file> <what>: posts the body as one comment on the digest
 # unless a comment carrying the marker is there; sets `posted_url`. Exits 2 when the tracker refuses.
+# A tracker that has not verified that a marker survives is named on stderr: no comment with the
+# marker is then no proof that none was posted, and a caller reads its own <posted file> first.
 post_once() {
   local bodyf=$1 mark=$2 postedf=$3 what=$4 found
-  if ! found=$(gh api "repos/$digest_repo/issues/$digest_number/comments" --paginate \
-    --jq ".[] | select(.body | contains(\"$mark\")) | .html_url" 2> "$err"); then
-    echo "REFUSED: could not read the comments of $digest: $(cat "$err")" >&2
+  if ! tracker_find_marker "$digest_repo" "$digest" "$mark"; then
+    echo "REFUSED: could not read the comments of $digest: $tracker_error" >&2
     exit 2
   fi
-  found=$(printf '%s\n' "$found" | grep -E '^https://github\.com/' | head -1 || true)
+  found=$tracker_url
   if [ -n "$found" ]; then
     echo "$found" > "$postedf"
     echo "feeding-back: $what already posted for run $run: $found"
     posted_url=
     return 1
   fi
-  if ! posted_url=$(gh issue comment "$digest" --body-file "$bodyf" 2> "$err"); then
-    echo "REFUSED: $digest did not take the $what: $(cat "$err")" >&2
+  if ! tracker_comment "$digest" "$bodyf"; then
+    echo "REFUSED: $digest did not take the $what: $tracker_error" >&2
     exit 2
   fi
-  posted_url=$(printf '%s\n' "$posted_url" | grep -Eo 'https://github\.com/[^[:space:]]+' | tail -1 || true)
+  posted_url=$tracker_url
   echo "${posted_url:-$digest}" > "$postedf"
 }
 
@@ -389,9 +432,14 @@ participant_blocks() {
   ' "$people"
 }
 
-# me_login: sets `me`, the account gh posts as. Fails, with `err` holding why, when it cannot tell.
+# me_login: sets `me`, the account the tracker records this script's writes under. Fails, with `err`
+# holding why, when it cannot tell.
 me_login() {
-  me=$(gh api user --jq .login < /dev/null 2> "$err") && printf '%s' "$me" | grep -qE '^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$'
+  if ! tracker_whoami; then
+    printf '%s\n' "$tracker_error" > "$err"
+    return 1
+  fi
+  me=$tracker_login
 }
 
 # needs_person <text>: one line of the counts comment.
@@ -399,37 +447,52 @@ needs_person() { printf -- '- Needs a person: %s\n' "$1" >> "$person_lines"; }
 
 # close_participant <url> <ref> <labels> <state reason>: every mirror of the public issue is closed as
 # completed, so it gets the one closing reply, a fixed text, and is closed as completed. A reply an
-# earlier try posted is not posted again; a reopened issue is a person's.
+# earlier try posted is not posted again; a reopened issue is a person's. A tracker whose
+# `state-mapping` is not verified cannot say whether the issue was reopened, so it is a person's too.
+# With `marker-survival` not verified a missing marker is no proof that the reply was never posted,
+# so a try is recorded before it is made and a rerun does not reply again.
 close_participant() {
-  local url=$1 ref=$2 has=$3 reason=$4 repo n seen replyf args
-  repo=$(issue_repo "$url")
-  n=${url##*/}
-  case ",$has," in *,relayed,*) needs_person "$ref carries \`relayed\`: nothing is posted on it, though every mirror is done."; return 0 ;; esac
+  local url=$1 ref=$2 has=$3 reason=$4 seen replyf comment= record survives=yes
+  item_parts "$url" || { note "$url was not closed: the tracker does not take it for an issue"; return 0; }
+  local repo=$item_repo
+  record=$scratch/participant.closing.$(printf '%s' "$url" | sha256sum | cut -c1-16)
+  case ",${has,,}," in *,relayed,*) needs_person "$ref carries \`relayed\`: nothing is posted on it, though every mirror is done."; return 0 ;; esac
   if [ "$reason" = REOPENED ]; then
     needs_person "$ref was reopened, though every mirror is done: the batch does not close it again."
     return 0
   fi
-  if ! me_login || ! seen=$(gh api "repos/$repo/issues/$n/comments" --paginate \
-    --jq ".[] | select(.user.login == \"$me\" and (.body | contains(\"<!-- spoolway-feeding-back-closing -->\"))) | .html_url" < /dev/null 2> "$err"); then
+  tracker_declaration state-mapping
+  if [ "$tracker_declared" != verified ]; then
+    echo "feeding-back: state-mapping of the tracker is $tracker_declared: $url is not closed, since a reopened issue cannot be told from one that was not" >&2
+    needs_person "$ref has every mirror done, and the tracker's state-mapping is $tracker_declared: it cannot be told whether the issue was reopened, so closing it is yours."
+    return 0
+  fi
+  if ! me_login || ! tracker_find_own_marker "$repo" "$url" "$me" "$CLOSING_MARK"; then
+    [ -z "${tracker_error:-}" ] || printf '%s\n' "$tracker_error" > "$err"
     note "$url was not closed: its comments could not be read: $(err_line)"
     return 0
   fi
-  args=(--reason completed)
+  seen=$tracker_url
+  tracker_declaration marker-survival
+  [ "$tracker_declared" = verified ] || survives=no
+  if [ -z "$seen" ] && [ "$survives" = no ] && [ -e "$record" ]; then seen=$record; fi
   if [ -z "$seen" ]; then
     replyf=$scratch/participant.closing.md
     {
       echo "$DISCLAIMER"
       echo
       echo "Thanks for the report. The work on it is done, and it reaches you in a coming version. If you still see the problem after updating, please open a new issue."
-      echo "<!-- spoolway-feeding-back-closing -->"
+      echo "$CLOSING_MARK"
     } > "$replyf"
     refuse_participant_text "$replyf"
-    args+=(--comment "$(cat "$replyf")")
+    comment=$(cat "$replyf")
+    [ "$survives" = yes ] || : > "$record"
   fi
-  if gh issue close "$url" "${args[@]}" < /dev/null > /dev/null 2> "$err"; then
+  if tracker_close_item "$url" completed "$comment"; then
     printf 'participant\t%s\n' "$url" >> "$closed"
     echo "feeding-back: closed $url, every mirror is done"
   else
+    printf '%s\n' "$tracker_error" > "$err"
     note "$url was not closed: $(err_line)"
   fi
 }
@@ -438,28 +501,39 @@ close_participant() {
 # mirror is done, and writes one line for each of the others and the lines that need a person. A read
 # or a write the tracker refuses is a note, not a stop.
 carry_participants() {
-  local repos repo list url has created reason ref citers state mirror why labels mirrors today age undone
+  local repos repo list url has created reason ref citers state mirror why labels mirrors today age undone pubs team_unread=no
   touch "$notes" "$closed"
   : > "$carry_lines"
   : > "$person_lines"
   : > "$carried"
-  repos=$(participant_blocks | awk -F'\037' '$3 == "public" { print $2 }' \
-    | sed -n -E 's|^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/[0-9]+$|\1|p' | sort -u)
+  pubs=$(participant_blocks | awk -F'\037' '$3 == "public" { print $2 }')
+  repos=$(while IFS= read -r url; do
+    if [ -n "$url" ] && issue_url "$url" && item_parts "$url"; then printf '%s\n' "$item_repo"; fi
+  done <<< "$pubs" | sort -u)
   today=${FEEDING_BACK_TODAY:-$(date -u +%F)}
+  # A tracker that cannot place an author in the team reads no `Origin` list as the team's, so no
+  # issue has a mirror and none is closed. Say so, instead of "no mirror".
+  tracker_declaration author-association
+  [ "$tracker_declared" = verified ] || team_unread=yes
+  [ "$tracker_declared" = verified ] \
+    || note "author-association of the tracker is $tracker_declared: the team's \`Origin\` lists cannot be told from anyone's, so no participant issue is closed on its mirrors"
   for repo in $repos; do
-    if [ "$repo" = "$digest_repo" ]; then
+    if tracker_same "$repo" "$digest_repo"; then
       note "$repo holds the digest, so it was not read as a participant repository"
       continue
     fi
-    if ! list=$(gh issue list --repo "$repo" --state open --limit 1000 --json url,labels,createdAt,stateReason \
-      --jq '.[] | select(any(.labels[]; .name == "run-report") | not) | [.url, ([.labels[].name] | join(",")), .createdAt, (.stateReason // "")] | join("\u001f")' < /dev/null 2> "$err"); then
+    if ! tracker_list_open "$repo" 1000 url,labels,createdAt,stateReason \
+      '.[] | select(any(.labels[]; (.name | ascii_downcase) == "run-report") | not) | [.url, ([.labels[].name] | join(",")), .createdAt, (.stateReason // "")] | join("\u001f")'; then
+      printf '%s\n' "$tracker_error" > "$err"
       note "the open participant issues of $repo could not be listed: $(err_line)"
       continue
     fi
+    list=$tracker_text
     printf '%s\n' "$list" | cut -d$'\037' -f1 | sed '/^$/d' >> "$carried"
     while IFS=$'\037' read -r url has created reason; do
       [ -n "$url" ] || continue
-      ref="$repo#${url##*/}"
+      item_parts "$url" || { note "$url is no issue of the tracker: it was not read"; continue; }
+      ref="$repo#$item_number"
       age=$(( ($(date -u -d "$today" +%s) - $(date -u -d "${created%%T*}" +%s)) / 86400 / BATCH_DAYS ))
       if ! citers=$(origin_citers "$url" team); then
         note "$url was not checked: its mirrors could not be read: $(err_line)"
@@ -474,18 +548,19 @@ carry_participants() {
           CLOSED/*) why=${why:-no reason}; state="closed ${why,,}"; undone=dropped ;;
           *) state=open; [ -n "$undone" ] || undone=open ;;
         esac
-        mirrors="$mirrors${mirrors:+; }$(issue_repo "$mirror")#${mirror##*/} $state (labels: ${labels:-none})"
+        if item_parts "$mirror"; then mirror="$item_repo#$item_number"; fi
+        mirrors="$mirrors${mirrors:+; }$mirror $state (labels: ${labels:-none})"
       done < <(printf '%s\n' "$citers" | tr '\t' '\037')
-      if [ -n "$mirrors" ] && [ -z "$undone" ]; then
+      if [ -n "$mirrors" ] && [ -z "$undone" ] && [ "$team_unread" = no ]; then
         close_participant "$url" "$ref" "$has" "$reason"
         grep -qxF -- "participant	$url" "$closed" && continue
       fi
       printf -- '- %s: age %s, %s\n' "$ref" "$age" "${mirrors:+mirrors }${mirrors:-no mirror}" >> "$carry_lines"
       if [ "$undone" = dropped ]; then
-        case ",$has," in
+        case ",${has,,}," in
           *,ready-for-human,*) ;;
-          *) gh issue edit "$url" --add-label ready-for-human < /dev/null > /dev/null 2> "$err" \
-            || note "$url did not take the label ready-for-human: $(err_line)" ;;
+          *) tracker_add_label "$url" ready-for-human \
+            || { printf '%s\n' "$tracker_error" > "$err"; note "$url did not take the label ready-for-human: $(err_line)"; } ;;
         esac
         needs_person "$ref has a mirror closed without being completed: the answer to its author is yours."
       fi
@@ -501,36 +576,54 @@ carry_participants() {
 }
 
 # write_origins: for each line of origins.md, writes the public URL in an `Origin` list on the mirror,
-# unless the team already has it there.
+# unless the team already has it there. A tracker that has not verified `author-association` cannot
+# say whose text is the team's, so no mirror is tied and the counts comment says why: a tie it
+# could not read back would be written again on every rerun.
 write_origins() {
-  local dash url mirror rest mrepo mnum public json body found
+  local dash url mirror rest mrepo mnum murl mowner public body found tie=yes first=yes rc
   [ -s "$origins" ] || return 0
   public=$(participant_blocks | awk -F'\037' '$3 == "public" { print $2 }')
-  json=$scratch/origin.json
   body=$scratch/origin.body.md
+  tracker_declaration author-association
+  [ "$tracker_declared" = verified ] || tie=no
   while read -r dash url mirror rest; do
     [ -n "$dash" ] || continue
-    if [ "$dash" != - ] || [ -n "$rest" ] || ! printf '%s\n' "$mirror" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$'; then
+    rc=0
+    # The short form `<container>#<n>` is the only one a mirror is written in.
+    parse_short "$mirror" || rc=$?
+    if [ "$dash" != - ] || [ -n "$rest" ] || [ "$rc" = 1 ]; then
       echo "feeding-back: a line of origins.md is not \`- <public issue URL> <owner/repo#N>\`: $dash $url $mirror" >&2
       exit 64
     fi
+    if [ "$rc" != 0 ]; then
+      echo "REFUSED: could not read $mirror: $tracker_error" >&2
+      exit 2
+    fi
+    mrepo=$tracker_ref_container mnum=$tracker_ref_number murl=$tracker_ref_url mowner=$tracker_ref_owner
     if ! printf '%s\n' "$public" | grep -qxF -- "$url"; then
       echo "feeding-back: $url is no public issue of participants.md" >&2
       exit 64
     fi
-    mrepo=${mirror%#*}
-    mnum=${mirror#*#}
-    if [ "${mrepo%%/*}" != "${digest_repo%%/*}" ] || [ "$mrepo" = "$(issue_repo "$url")" ] \
-      || { [ "$mrepo" = "$digest_repo" ] && [ "$mnum" = "$digest_number" ]; }; then
+    item_parts "$url" || { echo "feeding-back: $url is no public issue of participants.md" >&2; exit 64; }
+    if ! tracker_same "$mowner" "$digest_owner" || tracker_same "$mrepo" "$item_repo" \
+      || { tracker_same "$mrepo" "$digest_repo" && [ "$mnum" = "$digest_number" ]; }; then
       echo "feeding-back: $mirror cannot mirror $url" >&2
       exit 64
     fi
-    found=2
-    if gh issue view "$mnum" --repo "$mrepo" --json body,comments < /dev/null > "$json" 2> "$err"; then
-      found=0
-      cites "https://github.com/$mrepo/issues/$mnum" "$url" "$json" || found=$?
+    if [ "$tie" = no ]; then
+      if [ "$first" = yes ]; then
+        note "no mirror was tied to its public issue: author-association of the tracker is $tracker_declared, so the team's \`Origin\` lists cannot be told from anyone's"
+        first=no
+      fi
+      continue
     fi
-    rm -f "$json"
+    found=2
+    if tracker_read_thread "$mnum" body,comments "$mrepo"; then
+      found=0
+      cites "$murl" "$url" "$tracker_doc" || found=$?
+    else
+      printf '%s\n' "$tracker_error" > "$err"
+    fi
     if [ "$found" -eq 2 ]; then
       echo "REFUSED: could not read $mirror: $(cat "$err")" >&2
       exit 2
@@ -539,8 +632,8 @@ write_origins() {
     printf 'Origin, from the weekly digest %s:\n- %s\n' "$digest" "$url" > "$body"
     refuse_closing "$(cat "$body")"
     refuse_participant_text "$body"
-    if ! gh issue comment "$mnum" --repo "$mrepo" --body-file "$body" < /dev/null > /dev/null 2> "$err"; then
-      echo "REFUSED: $mirror did not take the Origin list: $(cat "$err")" >&2
+    if ! tracker_comment "$mnum" "$body" "$mrepo"; then
+      echo "REFUSED: $mirror did not take the Origin list: $tracker_error" >&2
       exit 2
     fi
     echo "feeding-back: tied $mirror to $url"
@@ -558,14 +651,16 @@ refuse_participant_text() {
   trap 'rm -f "$bodyf"' EXIT
   while IFS= read -r u; do
     [ -n "$u" ] || continue
-    printf '%s\n' "$u" | grep -Eq '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[0-9]+$' || continue
-    repo=$(issue_repo "$u")
-    n=${u##*/}
-    if ! gh issue view "$n" --repo "$repo" --json body --jq .body > "$bodyf" 2> "$err"; then
-      echo "REFUSED: could not read $u to check that none of its text is carried over: $(cat "$err")" >&2
+    issue_url "$u" || continue
+    item_parts "$u" || continue
+    repo=$item_repo
+    n=$item_number
+    if ! tracker_read_body_text "$n" "$repo" "$bodyf"; then
+      echo "REFUSED: could not read $u to check that none of its text is carried over: $tracker_error" >&2
       exit 2
     fi
-    while IFS= read -r line; do
+    # A body read byte for byte has no newline after its last line, which `read` would drop.
+    while IFS= read -r line || [ -n "$line" ]; do
       line=$(printf '%s' "$line" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')
       [ "${#line}" -ge 12 ] || continue
       if grep -qF -- "$line" "$@" 2> /dev/null; then
@@ -635,12 +730,18 @@ if [ "$sub" = apply ]; then
         IFS=, read -ra urls <<< "$sources"
         for u in "${urls[@]}"; do
           u=$(printf '%s' "$u" | tr -d ' ')
-          printf '%s\n' "$u" | grep -Eq '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[0-9]+(#issuecomment-[0-9]+)?$' \
-            || { echo "feeding-back: a source is not an issue or comment URL ($u): $title" >&2; exit 64; }
+          rc=0
+          tracker_parse_source "$u" || rc=$?
+          [ "$rc" != 2 ] || { echo "REFUSED: could not read the source $u: $tracker_error" >&2; exit 2; }
+          [ "$rc" = 0 ] || { echo "feeding-back: a source is not an issue or comment URL ($u): $title" >&2; exit 64; }
           cites="$cites- $u"$'\n'
         done
         if [ "$decision" = route ]; then
-          printf '%s\n' "$repo" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || { echo "feeding-back: repo is not owner/repo: $title" >&2; exit 64; }
+          rc=0
+          tracker_parse_container "$repo" || rc=$?
+          [ "$rc" != 2 ] || { echo "REFUSED: could not read the repo $repo: $tracker_error" >&2; exit 2; }
+          [ "$rc" = 0 ] || { echo "feeding-back: repo is not owner/repo: $title" >&2; exit 64; }
+          repo=$tracker_ref_container
           [ "$class" = bug ] || [ "$class" = enhancement ] || { echo "feeding-back: class is neither bug nor enhancement: $title" >&2; exit 64; }
           printf '%s\n' "$priority" | grep -Eq '^P[0-9]-[a-z]+$' || { echo "feeding-back: no proposed priority label: $title" >&2; exit 64; }
           [ "$mvp" = yes ] || [ "$mvp" = no ] || { echo "feeding-back: mvp is neither yes nor no: $title" >&2; exit 64; }
@@ -655,26 +756,29 @@ if [ "$sub" = apply ]; then
           refuse_closing "$title"$'\n'"$(cat "$body")"
           labels=("$NEEDS_TRIAGE" "$class" "$priority")
           [ "$mvp" = yes ] && labels+=("$MVP")
-          args=()
-          for l in "${labels[@]}"; do args+=(--label "$l"); done
-          if ! url=$(gh issue create --repo "$repo" --title "$title" --body-file "$body" "${args[@]}" 2> "$err"); then
-            echo "REFUSED: $repo did not take the issue \"$title\": $(cat "$err")" >&2
+          # The marker names this group of this run: a create run again after an unread outcome opens no second one.
+          if ! tracker_create_item --body-first "$repo" "$title" "$body" "spoolway-feeding-back-route: $run $key" "${labels[@]}"; then
+            echo "REFUSED: $repo did not take the issue \"$title\": $tracker_error" >&2
             exit 2
           fi
-          result=$(printf '%s\n' "$url" | grep -Eo 'https://github\.com/[^[:space:]]+' | tail -1 || true)
-          result=${result:--}
+          result=${tracker_url:--}
+          [ "$tracker_created" = true ] || echo "feeding-back: \"$title\" was opened by an earlier try: $result"
         else
-          printf '%s\n' "$existing" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$' || { echo "feeding-back: existing is not owner/repo#N: $title" >&2; exit 64; }
-          erepo=${existing%#*}
-          enum=${existing#*#}
-          if [ "$erepo" = "$digest_repo" ] && [ "$enum" = "$digest_number" ]; then
+          rc=0
+          parse_short "$existing" || rc=$?
+          [ "$rc" != 2 ] || { echo "REFUSED: could not read $existing: $tracker_error" >&2; exit 2; }
+          [ "$rc" = 0 ] || { echo "feeding-back: existing is not owner/repo#N: $title" >&2; exit 64; }
+          erepo=$tracker_ref_container
+          enum=$tracker_ref_number
+          if tracker_same "$erepo" "$digest_repo" && [ "$enum" = "$digest_number" ]; then
             echo "feeding-back: a finding is never merged into the digest itself: $title" >&2
             exit 64
           fi
-          if ! state=$(gh issue view "$enum" --repo "$erepo" --json state --jq .state 2> "$err"); then
-            echo "REFUSED: could not read $existing: $(cat "$err")" >&2
+          if ! tracker_read_state "$enum" .state "$erepo"; then
+            echo "REFUSED: could not read $existing: $tracker_error" >&2
             exit 2
           fi
+          state=$tracker_item_state
           if [ "$state" != OPEN ]; then
             echo "feeding-back: $existing is $state, not open: route the group instead of merging it: $title" >&2
             exit 64
@@ -686,12 +790,11 @@ if [ "$sub" = apply ]; then
             printf 'Origin, from the weekly digest %s:\n%s' "$digest" "$cites"
           } > "$body"
           refuse_closing "$(cat "$body")"
-          if ! url=$(gh issue comment "$enum" --repo "$erepo" --body-file "$body" 2> "$err"); then
-            echo "REFUSED: $existing did not take the comment: $(cat "$err")" >&2
+          if ! tracker_comment "$enum" "$body" "$erepo"; then
+            echo "REFUSED: $existing did not take the comment: $tracker_error" >&2
             exit 2
           fi
-          result=$(printf '%s\n' "$url" | grep -Eo 'https://github\.com/[^[:space:]]+' | tail -1 || true)
-          result=${result:-$existing}
+          result=${tracker_url:-$existing}
         fi
         ;;
       *)
@@ -717,16 +820,16 @@ if [ "$sub" = reply ]; then
   while IFS=$'\037' read -r ref url kind action labels; do
     [ -n "$ref" ] || continue
     n=$((n + 1))
-    printf '%s\n' "$url" | grep -Eq '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[0-9]+$' \
-      || { echo "feeding-back: participant block $n has no issue URL: $ref" >&2; exit 64; }
+    issue_url "$url" || { echo "feeding-back: participant block $n has no issue URL: $ref" >&2; exit 64; }
     key=$(printf '%s' "$url" | sha256sum | cut -c1-16)
     if grep -q "^$key	" "$people_applied"; then
       echo "feeding-back: already answered: $url"
       continue
     fi
-    prepo=$(issue_repo "$url")
-    pnum=${url##*/}
-    if [ "$prepo" = "$digest_repo" ] && [ "$pnum" = "$digest_number" ]; then
+    item_parts "$url" || { echo "feeding-back: participant block $n has no issue URL: $ref" >&2; exit 64; }
+    prepo=$item_repo
+    pnum=$item_number
+    if tracker_same "$prepo" "$digest_repo" && [ "$pnum" = "$digest_number" ]; then
       echo "feeding-back: the digest is not a participant issue: $url" >&2
       exit 64
     fi
@@ -757,12 +860,13 @@ if [ "$sub" = reply ]; then
       echo "feeding-back: a label action names no label: $url" >&2
       exit 64
     fi
-    if ! has=$(gh issue view "$pnum" --repo "$prepo" --json labels --jq '[.labels[].name] | join(",")' 2> "$err"); then
-      echo "REFUSED: could not read $url: $(cat "$err")" >&2
+    if ! tracker_read_labels "$pnum" "$prepo"; then
+      echo "REFUSED: could not read $url: $tracker_error" >&2
       exit 2
     fi
-    case ",$has," in *,run-report,*) echo "feeding-back: $url is a run report, not a participant issue"; continue ;; esac
-    case ",$has," in *,relayed,*) is_relayed=yes ;; *) is_relayed=no ;; esac
+    has=$tracker_labels
+    case ",${has,,}," in *,run-report,*) echo "feeding-back: $url is a run report, not a participant issue"; continue ;; esac
+    case ",${has,,}," in *,relayed,*) is_relayed=yes ;; *) is_relayed=no ;; esac
     if [ "$kind" = relayed ] && [ "$is_relayed" != yes ]; then
       echo "feeding-back: $url is listed as relayed but carries no relayed label: $url" >&2
       exit 64
@@ -772,8 +876,8 @@ if [ "$sub" = reply ]; then
       exit 64
     fi
     for l in $(printf '%s\n' $want | sort -u); do
-      if ! gh issue edit "$pnum" --repo "$prepo" --add-label "$l" > /dev/null 2> "$err"; then
-        echo "REFUSED: $url did not take the label $l: $(cat "$err")" >&2
+      if ! tracker_add_label "$pnum" "$l" "$prepo"; then
+        echo "REFUSED: $url did not take the label $l: $tracker_error" >&2
         exit 2
       fi
     done
@@ -786,11 +890,11 @@ if [ "$sub" = reply ]; then
         echo "REFUSED: could not tell which account posts the acknowledgements: $(cat "$err")" >&2
         exit 2
       fi
-      if ! seen=$(gh api "repos/$prepo/issues/$pnum/comments" --paginate --jq ".[] | select(.user.login == \"$me\" or (.author_association | $TEAM)) | .html_url" 2> "$err"); then
-        echo "REFUSED: could not read the comments of $url: $(cat "$err")" >&2
+      if ! tracker_find_attended "$prepo" "$url" "$me" "$TEAM"; then
+        echo "REFUSED: could not read the comments of $url: $tracker_error" >&2
         exit 2
       fi
-      if [ -z "$(printf '%s\n' "$seen" | grep -E '^https://github\.com/' | head -1 || true)" ]; then
+      if [ -z "$tracker_url" ]; then
         pbody=$scratch/participant.reply.md
         {
           echo "$DISCLAIMER"
@@ -798,8 +902,8 @@ if [ "$sub" = reply ]; then
           echo "Thanks for the feedback. It is recorded and a person will read it. This is an automated acknowledgement, not an answer."
           echo "$marker"
         } > "$pbody"
-        if ! gh issue comment "$pnum" --repo "$prepo" --body-file "$pbody" > /dev/null 2> "$err"; then
-          echo "REFUSED: $url did not take the acknowledgement: $(cat "$err")" >&2
+        if ! tracker_comment "$pnum" "$pbody" "$prepo"; then
+          echo "REFUSED: $url did not take the acknowledgement: $tracker_error" >&2
           exit 2
         fi
       else
@@ -819,11 +923,12 @@ if [ "$sub" = rotate ]; then
   # open (`findings.sh` takes the newest), never none.
   today=${FEEDING_BACK_TODAY:-$(date -u +%F)}
   title="Weekly digest $(date -u -d "$today +7 days" +%G-W%V)"
-  if ! open=$(gh issue list --repo "$digest_repo" --state open --limit 100 --search "weekly digest in:title sort:created-desc" --json number,title \
-    --jq '.[] | select(.title | ascii_downcase | startswith("weekly digest")) | .number' 2> "$err"); then
-    echo "REFUSED: could not read $digest_repo to find the open digests: $(cat "$err")" >&2
+  if ! tracker_list_open "$digest_repo" 100 number,title \
+    '.[] | select(.title | ascii_downcase | startswith("weekly digest")) | .number' --title "weekly digest"; then
+    echo "REFUSED: could not read $digest_repo to find the open digests: $tracker_error" >&2
     exit 2
   fi
+  open=$tracker_text
   others=$(printf '%s\n' "$open" | grep -E '^[0-9]+$' | grep -vxF "$digest_number" | head -1 || true)
   if [ -n "$others" ]; then
     echo "feeding-back: $digest_repo#$others is already open as the next digest; none opened"
@@ -835,20 +940,26 @@ if [ "$sub" = rotate ]; then
       echo "Opened by the \`rotate\` step of the batch \`$run\`, which processed the digest \`$digest\`."
     } > "$body"
     refuse_closing "$title"$'\n'"$(cat "$body")"
-    if ! url=$(gh issue create --repo "$digest_repo" --title "$title" --body-file "$body" 2> "$err"); then
-      echo "REFUSED: $digest_repo did not take the next digest: $(cat "$err")" >&2
+    # The marker names this run's rotation: a create run again after an unread outcome opens no second digest.
+    if ! tracker_create_item "$digest_repo" "$title" "$body" "spoolway-feeding-back-rotate: $run"; then
+      echo "REFUSED: $digest_repo did not take the next digest: $tracker_error" >&2
       exit 2
     fi
-    url=$(printf '%s\n' "$url" | grep -Eo 'https://github\.com/[^[:space:]]+' | tail -1 || true)
-    echo "feeding-back: opened the next digest \"$title\" ${url:-}"
+    url=$tracker_url
+    if [ "$tracker_created" = true ]; then
+      echo "feeding-back: opened the next digest \"$title\" ${url:-}"
+    else
+      echo "feeding-back: the next digest \"$title\" was opened by an earlier try: $url; none opened"
+    fi
   fi
-  if ! state=$(gh issue view "$digest_number" --repo "$digest_repo" --json state --jq .state 2> "$err"); then
-    echo "REFUSED: could not read the digest $digest: $(cat "$err")" >&2
+  if ! tracker_read_state "$digest_number" .state "$digest_repo"; then
+    echo "REFUSED: could not read the digest $digest: $tracker_error" >&2
     exit 2
   fi
+  state=$tracker_item_state
   if [ "$state" = OPEN ]; then
-    if ! gh issue close "$digest_number" --repo "$digest_repo" --reason completed > /dev/null 2> "$err"; then
-      echo "REFUSED: $digest was not closed: $(cat "$err")" >&2
+    if ! tracker_close_item "$digest_number" completed "" "$digest_repo"; then
+      echo "REFUSED: $digest was not closed: $tracker_error" >&2
       exit 2
     fi
     echo "feeding-back: closed the processed digest $digest"
@@ -871,7 +982,7 @@ if [ "$sub" = select ]; then
     [ -n "$url" ] || continue
     urgent=no
     for l in "${URGENT_LABELS[@]}"; do
-      case ",$labels," in *",$l,"*) urgent=yes ;; esac
+      case ",${labels,,}," in *",${l,,},"*) urgent=yes ;; esac
     done
     [ "$urgent" = yes ] || continue
     [ "$first" = yes ] || search_pause
@@ -887,12 +998,12 @@ if [ "$sub" = select ]; then
     echo "feeding-back: no open run report labelled ${URGENT_LABELS[*]} is cited by no Origin list; nothing to run"
     exit 1
   fi
-  if ! open=$(gh issue list --repo "$digest_repo" --state open --limit 100 --search "weekly digest in:title sort:created-desc" --json url,title \
-    --jq '.[] | select(.title | ascii_downcase | startswith("weekly digest")) | .url' < /dev/null 2> "$err"); then
-    echo "REFUSED: could not read $digest_repo to find the open weekly digest: $(err_line)" >&2
+  if ! tracker_list_open "$digest_repo" 100 url,title \
+    '.[] | select(.title | ascii_downcase | startswith("weekly digest")) | .url' --title "weekly digest"; then
+    echo "REFUSED: could not read $digest_repo to find the open weekly digest: $tracker_error" >&2
     exit 2
   fi
-  open=$(printf '%s\n' "$open" | grep -E '^https://github\.com/' | head -1 || true)
+  open=$(first_issue_url "$tracker_text" || true)
   if [ -z "$open" ]; then
     echo "REFUSED: no weekly digest is open in $digest_repo to comment on; a person opens one, and tomorrow retries" >&2
     exit 2

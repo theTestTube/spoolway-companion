@@ -1,0 +1,12 @@
+{
+  "command": [
+    "<provider>",
+    "link-item-to-code",
+    "https://tracker.test/org/project/_workitems/edit/7",
+    "branch",
+    "feat/x"
+  ],
+  "exit": 69,
+  "stdout": "",
+  "stderr": "link-item-to-code is not supported\n"
+}

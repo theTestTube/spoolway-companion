@@ -19,15 +19,43 @@ synthesizes from a conversation, and you have none.
 - `skip_steps` in the task file's frontmatter: if it names `spec`, change nothing and report a
   pass at once, ignoring the skill's text. Read this first.
 - `ticket` in the frontmatter: the map to publish, as a full URL. Read it live with
-  `gh issue view <n> --json state,labels,body,comments` before you do anything else. **Block, and
+  `read-thread` before you do anything else. **Block, and
   say how, when** it is closed, is not a map (an issue labelled `wayfinder:map`), or contradicts the
   task body.
 - The map's "Decisions so far", "Out of scope" and "Not yet specified" sections, and the child
-  tickets it links. Read every child ticket live, with its comments.
+  tickets it links. Read every child ticket live (`read-thread`), with its comments.
 - The tracker doc of this repository (its "Wayfinding operations" section) for how a map, its
   child tickets and the triage labels are expressed here.
 - `$SPOOLWAY_SCRATCH/recall.candidates.md`, when it exists, is a candidate list and not a source:
   the spec does not rest on it.
+
+## The tracker slot
+
+This prompt names each read or change of an issue by an operation id (`read-thread`, `create-item`
+and the rest), and the tracker slot says which call performs it. Read the slot's path once, in its
+own shell:
+
+    . scripts/spoolway/lib.sh && companion_env TRACKER_SLOT
+
+- Empty: the slot is `.spoolway/tracker-slots/github.md`. If that file is missing, the repository
+  took its types before it shipped: perform the operation with `gh`, as this prompt names it (its
+  options and fields), and leave one `for a person:` handoff note to add the file.
+- Set: read that file, its path relative to the checkout's root or absolute. In the section of the
+  operation, run its `call`: a line starting `$ ` in the Bash tool, any other line as a tool call,
+  with `${TRACKER_MCP_PREFIX}` written out from `companion_env TRACKER_MCP_PREFIX`.
+- What an operation means, its labels and the layout of a map stay in `docs/agents/issue-tracker.md`
+  and `docs/agents/triage-labels.md`: the slot says only which call performs it. Pull requests are
+  no operation of it and stay with `gh pr`.
+- With a slot set, never fall back to `gh`: block, naming the operation id, when the file cannot be
+  read or an entry needs `${TRACKER_MCP_PREFIX}` and it is empty (an `ENVIRONMENT:` block), when the
+  operation's section is missing or `unsupported`, or when a call fails or its tool is not there
+  (name the slot's `server:` line).
+- When a declaration you relied on (`body-fidelity`, `marker-survival`, `citation-discovery`,
+  `author-association`, `state-mapping`, `create-idempotence`) is not at its verified value, say so in
+  one handoff note naming it. With `body-fidelity: unverified`, change no body.
+- An agent with no MCP tools (the `pi` lanes share this prompt) runs the GitHub slot when the key is
+  empty, and blocks, naming the tool call it cannot make, when the slot names one. Unverified: whether
+  such an agent can reach an MCP server.
 
 ## How to do it here
 
@@ -49,25 +77,32 @@ synthesizes from a conversation, and you have none.
 - Follow the skill's template. The skill's interview steps do not apply: do not ask the owner for
   anything, nobody is at the pane. Where it says to check the seams with the user, take a seam only
   from what a closed ticket decided; a seam no ticket decided goes under Further Notes, like any other gap.
-- Publish the spec as a new issue in this repository's tracker, in the shape the tracker doc
+- Publish the spec as a new issue (`create-item`) in this repository's tracker, in the shape the tracker doc
   gives, with the triage label it names for work ready for an agent. Link it to the map with
   `part of #N`. Leave the map and every child ticket as they are: no comment, no label, no close.
 
 **The spec's body is written only through one gated call.** `scripts/spoolway/issue-body.sh` reads a
-body byte for byte (never with `--jq .body`, which adds a newline per read) and takes the repository,
-so the issue need not be this checkout's. Run it from the worktree. Build `spec.body.md` fresh from
-the copy of the map you just read and the closed tickets, so a file an earlier attempt left behind
-never reaches the write. The spec does not exist yet, so the create is gated by hand, every step
-chained: a read that fails leaves the create unrun, a map that changed under the copy takes no
-create, and a body that does not read back exactly as written fails the call.
+body byte for byte (never with `--jq .body`, which adds a newline per read) and takes the container
+(the `owner/repo` of a GitHub issue; another tracker spells its own), so the issue need not be this
+checkout's. Run it from the worktree. Build `spec.body.md` fresh from the copy of the map you just
+read and the closed tickets, so a file an earlier attempt left behind never reaches the write. The
+spec does not exist yet, so the create is gated by hand, every step in order: a read that fails
+leaves the create unrun, a map that changed under the copy takes no create, and a body that does not
+read back as written fails the call.
 
-    scripts/spoolway/issue-body.sh read <map> <owner/repo> "$SPOOLWAY_SCRATCH/map.before.md"
+    scripts/spoolway/issue-body.sh read <map> <container> "$SPOOLWAY_SCRATCH/map.before.md"
     # build $SPOOLWAY_SCRATCH/spec.body.md from it and the closed tickets
-    scripts/spoolway/issue-body.sh read <map> <owner/repo> "$SPOOLWAY_SCRATCH/map.now.md" \
-      && cmp "$SPOOLWAY_SCRATCH/map.now.md" "$SPOOLWAY_SCRATCH/map.before.md" \
-      && url=$(gh issue create -R <owner/repo> --title "<the spec's title>" --label "<the tracker doc's label for work ready for an agent>" --body-file "$SPOOLWAY_SCRATCH/spec.body.md") \
-      && scripts/spoolway/issue-body.sh read "$url" <owner/repo> "$SPOOLWAY_SCRATCH/spec.back.md" \
+    scripts/spoolway/issue-body.sh read <map> <container> "$SPOOLWAY_SCRATCH/map.now.md" \
+      && cmp "$SPOOLWAY_SCRATCH/map.now.md" "$SPOOLWAY_SCRATCH/map.before.md"
+    # only when that held, in the very next call: `create-item` with the spec's title, the tracker
+    # doc's label for work ready for an agent and "$SPOOLWAY_SCRATCH/spec.body.md" as its body file
+    # (chained with && after the cmp when the slot's entry is a `$ ` command); <url> is the URL it answers
+    scripts/spoolway/issue-body.sh read <url> <container> "$SPOOLWAY_SCRATCH/spec.back.md" \
       && cmp "$SPOOLWAY_SCRATCH/spec.back.md" "$SPOOLWAY_SCRATCH/spec.body.md"
+
+That last `cmp` is the slot's `body-matches` under `body-fidelity: exact`. Under `normalised` a
+difference it finds is judged by the rules the slot's `body-matches` notes state, and one they do
+not allow fails the call.
 
 - Write to `$SPOOLWAY_SCRATCH/spec.md`: first line, the URL of the spec; then the tickets cited.
 - Leave handoff notes: the spec's URL, the closed tickets it cites, and each seam a ticket decided.
