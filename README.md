@@ -97,6 +97,19 @@ A plugin that is not installed cannot ship the hook that says so, so a consumer 
 the person the `claude plugin marketplace add` and `claude plugin install … --scope user` commands.
 It writes nothing and never blocks the session. Its test is `tests/spoolway-missing-plugin.test.sh`.
 
+### Before the first run in a new clone
+
+A lane starts Claude Code with nobody at the pane, so a question at startup stops it. spoolway then
+parks the task on `blocked`, with `blocked during startup` or `max_launches` as the reason. Start
+`claude` once in each of these folders, accept its trust question and leave:
+
+- the clone itself, which also covers the worktrees spoolway cuts from it;
+- the project's home, `~/.spoolway/<repository>-<suffix>`, which spoolway creates on its first use
+  and passes to every lane with `--add-dir`. Trust given inside a lane holds for that session only.
+
+The clone must also ignore `.scratch/` (in `.gitignore` or `.git/info/exclude`): the `collect` step,
+the last one, stops the task without it.
+
 ## Extension points
 
 The pipelines name behaviours, never repositories. A consumer fills them in. The full contract of
