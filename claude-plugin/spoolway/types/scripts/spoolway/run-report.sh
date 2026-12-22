@@ -251,13 +251,23 @@ signals() {
     else row "$what" "$cost, median $median over $prior" "$bar" no; fi
   fi
 
-  # 5. `spoolway doctor` reports a problem. Its notes are standing remarks, not problems.
-  local problems
-  #    It exits non-zero exactly when it has one to report, so its exit code is not read.
-  if problems=$( { spoolway -C "$repo" doctor --json 2>/dev/null || true; } \
-    | jq -ers 'map(select(type == "object" and has("problems")))[0].problems | numbers'); then
+  # 5. `spoolway doctor` reports a problem. Its notes are standing remarks, not problems: the
+  #    signal counts the failures and names each one, so the report says what to fix. The doctor
+  #    exits non-zero exactly when it has one to report, so its exit code is not read.
+  local problems doctor_json
+  local -a doctor_problems=()
+  if doctor_json=$( { spoolway -C "$repo" doctor --json 2>/dev/null || true; } \
+    | jq -ercs 'map(select(type == "object" and has("problems")))[0] // empty'); then
+    problems=$(jq -r '.problems' <<< "$doctor_json")
     if at_least "$problems" "$doctor"; then row "\`spoolway doctor\` problems" "$problems" "≥ $doctor" yes
     else row "\`spoolway doctor\` problems" "$problems" "≥ $doctor" no; fi
+    #    `kind: fail` is a problem; `kind: note` is a standing remark, named by neither the count
+    #    nor the list. One line per problem: `<label>: <why>`, as the text report prints it, with
+    #    the `why`'s own newlines folded to spaces so a problem stays one line.
+    mapfile -t doctor_problems < <(jq -r '.rows[]? | select(.kind == "fail") | "\(.label): \(.why | gsub("\\s+"; " "))"' <<< "$doctor_json")
+    for problem in ${doctor_problems[@]+"${doctor_problems[@]}"}; do
+      echo "signals: spoolway doctor problem: $problem"
+    done
   else
     row "\`spoolway doctor\` problems" "doctor could not be read" "≥ $doctor" unread
   fi
@@ -294,6 +304,14 @@ signals() {
     echo "|---|---|---|---|"
     cat "$rows"
     echo
+    if [ "${#doctor_problems[@]}" -gt 0 ]; then
+      echo "## Doctor problems"
+      echo
+      for problem in "${doctor_problems[@]}"; do
+        echo "- $problem"
+      done
+      echo
+    fi
     awk '/^## Status Log/ { on = 1 } on && /^## / && !/^## Status Log/ { exit } on' "$task_file"
   } > "$verdict"
   rm -f "$rows" "$ledger"
