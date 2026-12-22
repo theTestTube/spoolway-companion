@@ -1,0 +1,9 @@
+{
+  "command": [
+    "<provider>",
+    "whoami"
+  ],
+  "exit": 0,
+  "stdout": "{\"login\":\"build-bot\"}\n",
+  "stderr": ""
+}

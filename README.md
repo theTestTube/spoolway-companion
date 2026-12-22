@@ -34,9 +34,12 @@ The project's vocabulary is in [GLOSSARY.md](GLOSSARY.md).
   - `templates/` holds files a consumer copies once and owns from then on, laid out like the
     consumer with `setup/` for `.spoolway/`, `github/` for `.github/` and `claude/` for `.claude/`: the `github.sh`
     issue-tracking hook, the `spoolway-issues.yml` workflow that closes a task's issue when its
-    pull request merges, the `checks`, `handover` and `extra-*` consumer scripts, and the
-    `missing-plugin.sh` SessionStart hook (see Install).
-    `/spoolway-companion:setup` copies them; nothing ever updates a copy.
+    pull request merges, the `checks`, `handover` and `extra-*` consumer scripts, the
+    `missing-plugin.sh` SessionStart hook (see Install), and the tracker slots of an issue tracker
+    other than GitHub under `tracker-slots/`, which a consumer copies to `.spoolway/tracker-slots/`
+    by hand (see Extension points).
+    `/spoolway-companion:setup` copies them, except the tracker slots, which a person copies; nothing
+    ever updates a copy.
 - `tests/` holds the tests. They are outside `claude-plugin/`, so they are not installed.
 - `.spoolway/`, `scripts/` and `.github/` make this repository a consumer of its own types.
 
@@ -94,13 +97,27 @@ A plugin that is not installed cannot ship the hook that says so, so a consumer 
 the person the `claude plugin marketplace add` and `claude plugin install … --scope user` commands.
 It writes nothing and never blocks the session. Its test is `tests/spoolway-missing-plugin.test.sh`.
 
+### Before the first run in a new clone
+
+A lane starts Claude Code with nobody at the pane, so a question at startup stops it. spoolway then
+parks the task on `blocked`, with `blocked during startup` or `max_launches` as the reason. Start
+`claude` once in each of these folders, accept its trust question and leave:
+
+- the clone itself, which also covers the worktrees spoolway cuts from it;
+- the project's home, `~/.spoolway/<repository>-<suffix>`, which spoolway creates on its first use
+  and passes to every lane with `--add-dir`. Trust given inside a lane holds for that session only.
+
+The clone must also ignore `.scratch/` (in `.gitignore` or `.git/info/exclude`): the `collect` step,
+the last one, stops the task without it.
+
 ## Extension points
 
 The pipelines name behaviours, never repositories. A consumer fills them in. The full contract of
-each, the three-tier rule behind them and how `companion.env` is read are in
+each, the four-form rule behind them and how `companion.env` is read are in
 [docs/extension-points.md](docs/extension-points.md); multi-repo tasks in
 [docs/multi-repo.md](docs/multi-repo.md); the GitHub issue hook in
-[docs/issue-tracking.md](docs/issue-tracking.md); the setup skill in
+[docs/issue-tracking.md](docs/issue-tracking.md); the contract an issue tracker other than GitHub
+implements in [docs/tracker-slot.md](docs/tracker-slot.md); the setup skill in
 [docs/setup.md](docs/setup.md).
 
 | Extension point | What the consumer provides | Without it |
@@ -110,6 +127,7 @@ each, the three-tier rule behind them and how `companion.env` is read are in
 | `scripts/spoolway/extra-worktree.sh`, `extra-handover.sh`, `extra-cleanup.sh` | a worktree, a pull request and a cleanup in each extra repository a task's `repos` names | write them to pass at once and block a task naming more than one repository, as this repository's own do |
 | `.spoolway/companion.env` | `KEY=value` lines read by the shipped scripts (below); an environment variable that is set and not empty wins | each key's own, in the table below |
 | `docs/agents/projects.md` | the projects, the rule for `repos`, and any private feedback repository | the project is the repository itself |
+| the tracker slot: `TRACKER_SLOT` and `TRACKER_MCP_PREFIX`, `TRACKER_PROVIDER` | a Markdown file that maps each neutral tracker operation to a call, for the lanes, and a provider command that serves them to the shell steps ([docs/tracker-slot.md](docs/tracker-slot.md)); a slot for the remote Azure DevOps MCP server is a template, `claude-plugin/templates/tracker-slots/azure-devops-remote-mcp.md`, copied once | GitHub through `gh` |
 | `.spoolway/hooks/github.sh` | the issue-tracking hook, copied from `claude-plugin/templates/` | tasks still run; no `spoolway:*` labels, no close on merge, no issue reads |
 | `.claude/hooks/missing-plugin.sh` | the SessionStart hook that names a required plugin that is not installed, copied from `claude-plugin/templates/claude/hooks/` and registered in `.claude/settings.json` | nothing says a plugin is missing: the session just lacks it |
 
@@ -128,8 +146,13 @@ each, the three-tier rule behind them and how `companion.env` is read are in
 | `MATERIALIZING_GATES` | `materializing-gates.sh` | the gate command, as words, that the `gates` step runs on what `document` wrote (for example `scripts/gates/run.sh lint links`); unset means no gate command runs |
 | `MATERIALIZING_ALLOWED` | `materializing-gates.sh` | the paths the Materializing pull request may change, space-separated (default `CONTEXT.md`); a directory is its path with a trailing slash, and `PAGES_DIR` and `PAGES_LOG` are added |
 | `DEVELOPING_PIPELINE` | `materializing-drafts.sh` | the consumer's name for its Developing pipeline (a consumer that takes the `developing-pi` variant sets `developing-pi`); unset means `developing` |
+| `TRACKER_SLOT` | the lane prompts, per the slot contract | the Markdown file that maps each tracker operation to a call, a path relative to the root or absolute; unset means GitHub through `gh`, by the default slot `.spoolway/tracker-slots/github.md` the types ship |
+| `TRACKER_MCP_PREFIX` | the lane prompts, through the slot file | the prefix of the tool names of the installed MCP server, which a slot file writes as `${TRACKER_MCP_PREFIX}`; never part of the slot file |
+| `TRACKER_PROVIDER` | `tracker.sh`, per the slot contract | the command that serves the tracker operations to the shell steps, called `<command> <operation-id> <args...>`; unset means GitHub through `gh` |
 
-`COMPANION_ENV_FILE` names another file than `.spoolway/companion.env`.
+`COMPANION_ENV_FILE` names another file than `.spoolway/companion.env`, and replaces it: the named
+file is the only one read, so it holds every key the machine needs, the private `TRACKER_*` values
+among them.
 
 ## Hooks
 

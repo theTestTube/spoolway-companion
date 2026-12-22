@@ -153,6 +153,8 @@ check "with the user's install, apply takes the types and leaves settings.json a
   '[ $status -eq 0 ] && [ "$settings_before" = "$(cat "$c/.claude/settings.json")" ] && grep -q "kept the spoolway-companion@spoolway-companion install: user scope, at ${REV:0:12}" <<<"$out"' "$out"
 check "the types are taken through types.sh write, only the subset's paths" \
   'grep -qx "plugin spoolway-companion" "$c/.spoolway/plugin.lock" && grep -qx "revision $REV" "$c/.spoolway/plugin.lock" && [ "$(grep -cE "^[0-9]{6} " "$c/.spoolway/plugin.lock")" = "$(grep -vc "^#" "$c/.spoolway/types.subset")" ] && [ -f "$c/.spoolway/pipelines/developing.yml" ] && [ ! -e "$c/.spoolway/pipelines/feeding-back.yml" ]' "$out"
+check "the default tracker slot is in the subset, written and locked, as a path no pipeline owns" \
+  'grep -qx ".spoolway/tracker-slots/github.md" "$c/.spoolway/types.subset" && cmp -s "$c/.spoolway/tracker-slots/github.md" "$repo/claude-plugin/spoolway/types/setup/tracker-slots/github.md" && grep -qP "\t\.spoolway/tracker-slots/github\.md\$" "$c/.spoolway/plugin.lock"' "$(cat "$c/.spoolway/types.subset")"
 check "a missing tracker doc is reported with the skill to run" 'grep -q "issue-tracker.md is missing; run /setup-matt-pocock-skills" <<<"$out" && grep -q "triage-labels.md is missing" <<<"$out"' "$out"
 
 before=$(snapshot "$c")
@@ -162,6 +164,15 @@ check "a second apply changes nothing" '[ $status -eq 0 ] && [ "$before" = "$(sn
 out=$(bash "$setup" detect "$c" 2>&1)
 check "detect reads back what apply wrote" \
   'grep -qx "companion pointer	github" <<<"$out" && grep -qx "companion enabled	yes" <<<"$out" && grep -qx "inline entries	none" <<<"$out" && grep -qx "companion install	$REV" <<<"$out" && grep -qx "old plugin	none" <<<"$out" && grep -qx "env FINDINGS_REPO	missing" <<<"$out" && grep -qx "file scripts/spoolway/checks.sh	present" <<<"$out"' "$out"
+
+check "a tracker slot template is no fact of detect until a person copies it, and apply does not copy it" \
+  '! grep -q "^file .*tracker-slots/azure-devops-remote-mcp.md" <<<"$out" && [ ! -e "$c/.spoolway/tracker-slots/azure-devops-remote-mcp.md" ] && [ ! -e "$c/tracker-slots" ]' "$out"
+mkdir -p "$work/slotcopy/.spoolway/tracker-slots"
+cp -r "$c/." "$work/slotcopy/" && cp "$templates/tracker-slots/azure-devops-remote-mcp.md" "$work/slotcopy/.spoolway/tracker-slots/azure-devops-remote-mcp.md"
+out_slot=$(bash "$setup" detect "$work/slotcopy" 2>&1)
+check "a copied tracker slot template is listed as present, at its consumer path, and no path at the consumer's root is" \
+  'grep -qx "file .spoolway/tracker-slots/azure-devops-remote-mcp.md	present" <<<"$out_slot" && ! grep -q "^file tracker-slots/" <<<"$out_slot"' "$out_slot"
+rm -rf "$work/slotcopy"
 
 # --- labels ---------------------------------------------------------------------------------
 
@@ -264,6 +275,8 @@ check "half: config.toml keeps the hook it has and gains project_key under the s
   'grep -qx "hook = \"other.sh\"" "$c/.spoolway/config.toml" && ! grep -q "github.sh" "$c/.spoolway/config.toml" && [ "$(sed -n "/^\[issue_tracking\]/,\$p" "$c/.spoolway/config.toml" | grep -c "project_key = \"acme/half\"")" = 1 ] && grep -q "it is \"other.sh\"" <<<"$out"' "$(cat "$c/.spoolway/config.toml")"
 check "half: a subset written before a helper shipped gains it, its own lines kept" \
   'cmp -s <(head -n 1 "$work/half.before/.spoolway/types.subset") <(head -n 1 "$c/.spoolway/types.subset") && grep -qx ".spoolway/pipelines/developing.yml" "$c/.spoolway/types.subset" && grep -qx "scripts/spoolway/lane-env.sh" "$c/.spoolway/types.subset" && [ -x "$c/scripts/spoolway/lane-env.sh" ] && grep -qx "added scripts/spoolway/lane-env.sh to .spoolway/types.subset" <<<"$out"' "$out"
+check "half: a subset written before the default tracker slot shipped gains it, and the file is written" \
+  'grep -qx ".spoolway/tracker-slots/github.md" "$c/.spoolway/types.subset" && ! grep -qx ".spoolway/tracker-slots/github.md" "$work/half.before/.spoolway/types.subset" && cmp -s "$c/.spoolway/tracker-slots/github.md" "$repo/claude-plugin/spoolway/types/setup/tracker-slots/github.md" && grep -qx "added .spoolway/tracker-slots/github.md to .spoolway/types.subset" <<<"$out"' "$out"
 check "half: the reconciled subset is what the lock took" 'lock=$(grep -E "^[0-9]{6} .*scripts/spoolway/lane-env.sh$" "$c/.spoolway/plugin.lock") && [ -n "$lock" ] && [ "$lock" = "$(grep -E "^[0-9]{6} .*scripts/spoolway/lane-env.sh$" "$repo/claude-plugin/spoolway/types.manifest")" ]' "$(cat "$c/.spoolway/plugin.lock")"
 check "half: the other plugin's entry is unchanged and the companion's is added beside it" \
   '[ "$(jq -S ".extraKnownMarketplaces.tools" "$c/.claude/settings.json")" = "$(jq -S ".extraKnownMarketplaces.tools" "$work/half.before/.claude/settings.json")" ] && [ "$(jq -r ".extraKnownMarketplaces[\"spoolway-companion\"].source.repo" "$c/.claude/settings.json")" = theTestTube/spoolway-companion ]'
@@ -331,9 +344,12 @@ now=$(git -C "$c" rev-parse HEAD)
 printf -- '---\ncites: .spoolway/plugin.lock\nverified_commit: %s\nverified: 2026-01-01\n---\nThe lock names a revision.\n' "$now" > "$c/docs/pages/lock-page.md"
 printf -- '---\ncites: scripts/spoolway/materializing-drafts.sh\nverified_commit: %s\nverified: 2026-01-01\n---\nThe drafts script.\n' "$with_handover" > "$c/docs/pages/script-page.md"
 printf -- '---\ncites: README.md\nverified_commit: %s\nverified: 2026-01-01\n---\nThe readme.\n' "$now" > "$c/docs/pages/readme-page.md"
+mkdir -p "$c/.spoolway/tracker-slots"
+cp "$templates/tracker-slots/azure-devops-remote-mcp.md" "$c/.spoolway/tracker-slots/azure-devops-remote-mcp.md"
 commit_all "$c" "format"
 git -C "$c" push -q origin trunk
 cp -a "$repo/claude-plugin" "$STUB_SOURCES/$NEW"
+printf '# a line the new revision adds to the slot\n' >> "$STUB_SOURCES/$NEW/templates/tracker-slots/azure-devops-remote-mcp.md"
 printf '# a line the new revision adds\n' >> "$STUB_SOURCES/$NEW/templates/setup/hooks/github.sh"
 printf '# a line the new revision adds to drafts\n' >> "$STUB_SOURCES/$NEW/spoolway/types/scripts/spoolway/materializing-drafts.sh"
 bash "$STUB_SOURCES/$NEW/spoolway/types.sh" manifest > "$STUB_SOURCES/$NEW/spoolway/types.manifest"
@@ -361,6 +377,8 @@ check "bump retakes the types and the lock" 'grep -qx "revision $NEW" "$bw/.spoo
 check "bump writes back a missing consumer script" '[ -x "$bw/scripts/spoolway/handover.sh" ]' "$out"
 check "bump prints the template's change and leaves the consumer's copy alone" \
   'grep -q "^+# a line the new revision adds" <<<"$out" && grep -q "template setup/hooks/github.sh changed upstream" <<<"$out" && cmp -s "$bw/.spoolway/hooks/github.sh" "$work/github.sh.before"' "$out"
+check "bump prints the change of a copied tracker slot template, at its consumer path, and leaves the copy alone" \
+  'grep -q "template tracker-slots/azure-devops-remote-mcp.md changed upstream; apply to .spoolway/tracker-slots/azure-devops-remote-mcp.md by hand" <<<"$out" && grep -q "^+# a line the new revision adds to the slot" <<<"$out" && cmp -s "$bw/.spoolway/tracker-slots/azure-devops-remote-mcp.md" "$templates/tracker-slots/azure-devops-remote-mcp.md"' "$out"
 check "bump retakes the changed materializing type into the consumer" \
   'grep -qx "# a line the new revision adds to drafts" "$bw/scripts/spoolway/materializing-drafts.sh" && [ -x "$bw/scripts/spoolway/materializing-drafts.sh" ]' "$out"
 check "bump commits on a branch it created, in a checkout of its own, one commit ahead of the default branch" \

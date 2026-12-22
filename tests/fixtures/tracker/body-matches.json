@@ -1,0 +1,11 @@
+{
+  "command": [
+    "<provider>",
+    "body-matches",
+    "https://tracker.test/org/project/_workitems/edit/7",
+    "/path/to/file"
+  ],
+  "exit": 0,
+  "stdout": "{\"matches\":false}\n",
+  "stderr": ""
+}

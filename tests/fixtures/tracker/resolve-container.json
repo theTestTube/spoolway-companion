@@ -1,0 +1,10 @@
+{
+  "command": [
+    "<provider>",
+    "resolve-container",
+    "/path/to/checkout"
+  ],
+  "exit": 0,
+  "stdout": "{\"container\":\"org/project\",\"owner\":\"org\"}\n",
+  "stderr": ""
+}

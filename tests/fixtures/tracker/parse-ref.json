@@ -1,0 +1,10 @@
+{
+  "command": [
+    "<provider>",
+    "parse-ref",
+    "https://tracker.test/org/project/_workitems/edit/7"
+  ],
+  "exit": 0,
+  "stdout": "{\"valid\":true,\"url\":\"https://tracker.test/org/project/_workitems/edit/7\",\"container\":\"org/project\",\"owner\":\"org\",\"number\":7}\n",
+  "stderr": ""
+}

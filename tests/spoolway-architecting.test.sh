@@ -145,14 +145,16 @@ check "spec blocks when a ticket it needs is still open" 'grep -qF "a ticket the
 check "spec cites each closed ticket and re-decides none" 'grep -qF "Cite each closed ticket" "$spec" && grep -qF "Re-decide nothing" "$spec"'
 check "spec opens no pull request, queues nothing and leaves the map unedited" \
   'grep -qF "opens no pull request" "$spec" && grep -qF "Never open a pull request" "$spec" && grep -qF "Never queue a task" "$spec" && grep -qF "Never edit, close, relabel or comment on the map" "$spec"'
-check "chart, resolve and spec each read a body through issue-body.sh, naming the repository" \
-  'ok=1; for f in "$chart" "$resolve" "$spec"; do grep -qE "scripts/spoolway/issue-body\.sh read <[a-z]+> <owner/repo> " "$f" || ok=0; done; [ $ok = 1 ]'
+check "chart, resolve and spec each read a body through issue-body.sh, naming the container" \
+  'ok=1; for f in "$chart" "$resolve" "$spec"; do grep -qE "scripts/spoolway/issue-body\.sh read <[a-z]+> <container> " "$f" || ok=0; done; [ $ok = 1 ]'
 check "chart and resolve edit the map through issue-body.sh write" \
-  'ok=1; for f in "$chart" "$resolve"; do grep -qF "scripts/spoolway/issue-body.sh write <map> <owner/repo> " "$f" || ok=0; done; [ $ok = 1 ]'
+  'ok=1; for f in "$chart" "$resolve"; do grep -qF "scripts/spoolway/issue-body.sh write <map> <container> " "$f" || ok=0; done; [ $ok = 1 ]'
 check "no prompt reads or edits a body by hand" \
   '! grep -qE "jq -j \.body|--json body|gh issue edit [^ ]+.*--body-file" "$chart" "$resolve" "$spec"'
-check "each create is gated on a fresh read in the same call, and read back" \
-  'ok=1; for f in "$chart" "$spec"; do grep -A2 -E "issue-body\.sh read <[a-z]+> <owner/repo> \"\\\$SPOOLWAY_SCRATCH/[a-z]+\.now\.md" "$f" | grep -qF "&& url=\$(gh issue create" && grep -A2 -F "&& url=\$(gh issue create" "$f" | grep -qF "&& cmp " || ok=0; done; [ $ok = 1 ]'
+check "each create is gated on a fresh read that is compared, takes the very next call, and is read back" \
+  'ok=1; for f in "$chart" "$spec"; do grep -A1 -E "issue-body\.sh read <[a-z]+> <container> \"\\\$SPOOLWAY_SCRATCH/[a-z]+\.now\.md" "$f" | grep -qF "&& cmp " && grep -qF "in the very next call: \`create-item\`" "$f" && grep -A1 -E "issue-body\.sh read <url> <container> \"\\\$SPOOLWAY_SCRATCH/[a-z]+\.back\.md" "$f" | grep -qF "&& cmp " || ok=0; done; [ $ok = 1 ]'
+check "no recipe creates through a direct gh call, and each says how a normalised body is judged" \
+  'ok=1; for f in "$chart" "$resolve" "$spec"; do ! grep -qF "gh issue create" "$f" && grep -qF "normalised" "$f" && grep -qF "body-matches" "$f" || ok=0; done; [ $ok = 1 ]'
 check "each recipe builds the after file fresh, so a stale one never reaches the write" \
   'ok=1; for f in "$chart" "$resolve" "$spec"; do grep -qF "an earlier" "$f" || ok=0; done; [ $ok = 1 ]'
 check "each recipe says why: --jq .body adds a newline" \

@@ -1,0 +1,9 @@
+{
+  "command": [
+    "<provider>",
+    "<any operation>"
+  ],
+  "exit": 69,
+  "stdout": "",
+  "stderr": "not supported by this provider\n"
+}
