@@ -106,8 +106,8 @@ trap block_on_exit EXIT
 no_arguments merge "$@"
 own_step merge
 
-if step_skipped "${SPOOLWAY_TASK_FILE:-}" merge; then
-  echo "merge: named in skip_steps, passing at once"
+if ! reason=$("$here/applies.sh" merge "${SPOOLWAY_TASK_FILE:-}"); then
+  echo "merge: $reason, passing at once"
   exit 0
 fi
 

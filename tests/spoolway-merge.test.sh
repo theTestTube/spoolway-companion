@@ -150,7 +150,7 @@ setup() {
   app="$root/app" home="$root/home" task="$root/home/queue/t1.md" scratch="$root/home/scratch/t1"
   new_repo "$app"
   mkdir -p "$app/scripts/spoolway" "$home/queue" "$home/archive" "$scratch" "$app/.spoolway"
-  cp "$shipped/merge.sh" "$shipped/lib.sh" "$shipped/tracker.sh" "$shipped/pins.sh" "$app/scripts/spoolway/"
+  cp "$shipped/merge.sh" "$shipped/lib.sh" "$shipped/applies.sh" "$shipped/tracker.sh" "$shipped/pins.sh" "$app/scripts/spoolway/"
   printf 'EXTRA_WORKTREE_ROOT=%s/wt\n' "$root" > "$app/.spoolway/companion.env"
   printf 'o/app' > "$app/.repo"
   git -C "$app" add -A

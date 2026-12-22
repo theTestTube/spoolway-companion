@@ -24,8 +24,8 @@ own_step bind
 
 task_file=$SPOOLWAY_TASK_FILE
 
-if step_skipped "$task_file" bind; then
-  echo "bind: \`skip_steps\` names \`bind\`, and this step is never skipped: a spec without \`close_on_merge: false\` is closed by a merge. Take \`bind\` out of \`skip_steps\` in the task file with the dispatcher stopped, then resume" >&2
+if ! reason=$("$here/applies.sh" bind "$task_file"); then
+  echo "bind: $reason, and this step is never skipped: a spec without \`close_on_merge: false\` is closed by a merge. Take \`bind\` out of the skipped steps in the task file with the dispatcher stopped, then resume" >&2
   exit 1
 fi
 

@@ -26,7 +26,7 @@ setup() {
   local name=$1
   app="$work/$name"; task="$work/$name.md"; scratch="$work/$name-scratch"
   mkdir -p "$app/pages" "$app/.spoolway" "$app/scripts/spoolway" "$scratch"
-  cp "$shipped/pins.sh" "$shipped/lib.sh" "$app/scripts/spoolway/"
+  cp "$shipped/pins.sh" "$shipped/lib.sh" "$shipped/applies.sh" "$app/scripts/spoolway/"
   git init -q -b main "$app"
   printf 'base\n' > "$app/code.txt"
   printf 'other\n' > "$app/other.txt"

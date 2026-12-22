@@ -35,7 +35,7 @@ git -C "$top/lib" add -A && git -C "$top/lib" commit -q -m init && git -C "$top/
 git init -q --bare -b main "$work/remotes/shop.git"
 git clone -q "$work/remotes/shop.git" "$top/shop" 2> /dev/null
 mkdir -p "$top/shop/scripts/spoolway" "$top/shop/.spoolway"
-cp "$repo/claude-plugin/spoolway/types/scripts/spoolway/lib.sh" "$templates"/extra-*.sh "$top/shop/scripts/spoolway/"
+cp "$repo/claude-plugin/spoolway/types/scripts/spoolway/lib.sh" "$repo/claude-plugin/spoolway/types/scripts/spoolway/applies.sh" "$templates"/extra-*.sh "$top/shop/scripts/spoolway/"
 printf 'EXTRA_REPOS=acme/lib\nEXTRA_WORKTREE_ROOT=../worktrees\n' > "$top/shop/.spoolway/companion.env"
 git -C "$top/shop" add -A && git -C "$top/shop" commit -q -m init && git -C "$top/shop" push -q origin main
 # The task's worktree sits elsewhere, as spoolway cuts it: nothing is read relative to it.

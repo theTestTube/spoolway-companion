@@ -24,7 +24,7 @@ home=$work/home
 scratch=$home/scratch/mat-demo
 pending=$home/pending
 mkdir -p "$app/scripts/spoolway" "$app/.spoolway" "$work/bin" "$home/queue"
-cp "$shipped/materializing-drafts.sh" "$shipped/lib.sh" "$app/scripts/spoolway/"
+cp "$shipped/materializing-drafts.sh" "$shipped/lib.sh" "$shipped/applies.sh" "$app/scripts/spoolway/"
 printf 'MATERIALIZING_REPO=acme/shop\n' > "$app/.spoolway/companion.env"
 git init -q -b main "$app"
 

@@ -55,10 +55,9 @@ frontmatter_list() {
 # list `key` holds the item. `grep` reads the whole list, so `pipefail` sees no broken pipe.
 frontmatter_list_has() { [ -n "$3" ] && frontmatter_list "$1" "$2" | grep -xF -- "$3" > /dev/null; }
 
-# step_skipped <task-file> <step>: succeeds when the task document's `skip_steps` names the step.
-# `skip_steps` is a pass-through key of ours: spoolway keeps it verbatim, and only the queue
-# screen's trial picker can write its own `skip:`.
-step_skipped() { frontmatter_list_has "$1" skip_steps "$2"; }
+# step_skipped <task-file> <step>: succeeds when the step does not apply to the task, by applies.sh,
+# the one place that decides it. Kept for the consumer's own scripts, which source this file.
+step_skipped() { ! "$(dirname "${BASH_SOURCE[0]}")/applies.sh" "$2" "$1" > /dev/null; }
 
 # on_branch <dir> <branch>: succeeds when the directory is a git checkout on that branch.
 on_branch() { [ "$(git -C "$1" rev-parse --abbrev-ref HEAD 2> /dev/null)" = "$2" ]; }

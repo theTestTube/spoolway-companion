@@ -49,10 +49,10 @@ dropped=$scratch/recall.dropped.md
 mkdir -p "$scratch"
 rm -f "$admitted" "$dropped"
 
-# `skip_steps: [recall]` leaves nothing to gate, and a candidates file left by hand is not read.
-if step_skipped "$task_file" backing || step_skipped "$task_file" recall; then
+# A skipped `recall` leaves nothing to gate, and a candidates file left by hand is not read.
+if ! reason=$("$here/applies.sh" backing "$task_file") || ! reason=$("$here/applies.sh" recall "$task_file"); then
   rm -f "$candidates"
-  echo "backing: recall is named in skip_steps; the grill starts with no recalled candidates"
+  echo "backing: $reason; the grill starts with no recalled candidates"
   exit 0
 fi
 if [ ! -s "$candidates" ]; then
