@@ -28,13 +28,15 @@ cp "$shipped"/*.sh "$work/app/scripts/spoolway/"
 printf 'version: "1.9"\nsteps: []\n' > "$work/app/.spoolway/pipelines/developing.yml"
 export CALLS="$work/calls" DIGEST_URL=
 
-# spoolway: `eval` answers one ledger row for run r1, `doctor` reports the problems in $DOCTOR_PROBLEMS.
+# spoolway: `eval` answers one ledger row for run r1; `doctor` prints $DOCTOR_JSON when set, else
+# the problems in $DOCTOR_PROBLEMS. $DOCTOR_JSON is the real shape: `rows` of `kind` fail (a
+# problem, with `label` and `why`) or note (a standing remark).
 cat > "$work/bin/spoolway" <<'FAKE'
 #!/bin/sh
 echo "spoolway $*" >> "$CALLS"
 case "$*" in
   *" eval "*) if [ -n "${LEDGER:-}" ]; then cat "$LEDGER"; else echo '{"rows":[{"run":"r1","blocks":0,"cost_usd":1,"pipeline_version":"1"}]}'; fi ;;
-  *" doctor "*) echo "{\"problems\":${DOCTOR_PROBLEMS:-0}}" ;;
+  *" doctor "*) if [ -n "${DOCTOR_JSON:-}" ]; then printf '%s\n' "$DOCTOR_JSON"; else echo "{\"problems\":${DOCTOR_PROBLEMS:-0}}"; fi ;;
 esac
 exit 0
 FAKE
@@ -121,6 +123,22 @@ printf 'ENVIRONMENT: another task\n' > "$work/home/commands/other · checks.log"
 run run-report.sh signals "${thresholds[@]}"
 check "signals: another task's command log does not count" \
   '[ $rc -eq 0 ] && grep -q "no signal crossed" "$work/out" && ! ls "$scratch"/run-report.r1.md 2>/dev/null' "rc=$rc $(cat "$work/err")"
+
+# The doctor signal names every problem it counted, one line each, and leaves the notes out: a
+# note is a standing remark, not something to fix. The fake carries the real `kind` shapes.
+make_task signals
+DOCTOR_JSON='{"checks":2,"problems":1,"rows":[{"kind":"fail","label":"feeding-back-weekly","why":"holds four tasks\nwith no dependency"},{"kind":"note","text":"a dispatcher is running","verbose_only":false}]}' \
+  run run-report.sh signals "${thresholds[@]}"
+check "signals: a doctor problem is named, one line, and its note is left out" \
+  '[ $rc -eq 0 ] && [ -s "$scratch/run-report.r1.md" ] && grep -qF "feeding-back-weekly: holds four tasks with no dependency" "$scratch/run-report.r1.md" && ! grep -qF "a dispatcher is running" "$scratch/run-report.r1.md" && grep -qF "signals: spoolway doctor problem: feeding-back-weekly: holds four tasks with no dependency" "$work/out"' \
+  "rc=$rc $(cat "$work/err") $(cat "$scratch/run-report.r1.md" 2>/dev/null)"
+
+# A doctor that cannot be read is still unread: jq refuses the output, and the row says so.
+make_task signals
+DOCTOR_JSON='not json' run run-report.sh signals "${thresholds[@]}"
+check "signals: a doctor that cannot be read stays unread" \
+  '[ $rc -eq 0 ] && grep -qF "doctor could not be read" "$work/out" && grep -q "no signal crossed" "$work/out"' \
+  "rc=$rc $(cat "$work/err")"
 
 # Spend above the median is quiet too for a repaired-lap run: the extra laps inflate it. Five
 # earlier runs of version 1 cost 1 each; this run cost 10.
