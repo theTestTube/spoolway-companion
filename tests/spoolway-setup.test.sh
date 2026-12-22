@@ -66,9 +66,11 @@ if [ ! -d "$dst" ]; then
 fi
 f=$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json
 [ -f "$f" ] || echo '{"version":2,"plugins":{}}' > "$f"
-jq --arg id "$id" --arg i "$dst" --arg s "$rev" '
+ver=$(jq -r '.version // empty' "$dst/.claude-plugin/plugin.json" 2>/dev/null || true)
+[ -n "$ver" ] || ver=$rev
+jq --arg id "$id" --arg i "$dst" --arg s "$rev" --arg ver "$ver" '
   .plugins[$id] = ([(.plugins[$id] // [])[] | select(.scope != "user")]
-    + [{scope: "user", installPath: $i, version: "0", gitCommitSha: $s}])' "$f" > "$f.new"
+    + [{scope: "user", installPath: $i, version: $ver, gitCommitSha: $s}])' "$f" > "$f.new"
 mv "$f.new" "$f"
 STUB
 
@@ -349,6 +351,7 @@ cp "$templates/tracker-slots/azure-devops-remote-mcp.md" "$c/.spoolway/tracker-s
 commit_all "$c" "format"
 git -C "$c" push -q origin trunk
 cp -a "$repo/claude-plugin" "$STUB_SOURCES/$NEW"
+jq '.version="0.2.0"' "$STUB_SOURCES/$NEW/.claude-plugin/plugin.json" > "$STUB_SOURCES/$NEW/.claude-plugin/plugin.json.new" && mv "$STUB_SOURCES/$NEW/.claude-plugin/plugin.json.new" "$STUB_SOURCES/$NEW/.claude-plugin/plugin.json"
 printf '# a line the new revision adds to the slot\n' >> "$STUB_SOURCES/$NEW/templates/tracker-slots/azure-devops-remote-mcp.md"
 printf '# a line the new revision adds\n' >> "$STUB_SOURCES/$NEW/templates/setup/hooks/github.sh"
 printf '# a line the new revision adds to drafts\n' >> "$STUB_SOURCES/$NEW/spoolway/types/scripts/spoolway/materializing-drafts.sh"
@@ -432,6 +435,7 @@ out=$(STUB_REV=$NEW bash "$setup" bump "$c" 2>&1); status=$?
 check "a bump with nothing new keeps the lock, the types and settings.json, and creates no branch" \
   '[ $status -eq 0 ] && grep -q "kept the types: .spoolway/plugin.lock is at ${NEW:0:12}" <<<"$out" && grep -q "nothing changed: no branch" <<<"$out" && [ "$lock_before" = "$(cat "$c/.spoolway/plugin.lock")" ] && cmp -s "$c/.claude/settings.json" "$work/settings.before" && [ "$heads_before" = "$(git -C "$c" branch --list | wc -l)" ] && [ ! -d "$c/.git/spoolway-bump/${NEW:0:12}" ] && [ -z "$(git -C "$c" ls-remote --heads origin "spoolway-companion-*")" ]' "$out"
 cp -a "$repo/claude-plugin" "$STUB_SOURCES/$NEWER"
+jq '.version="0.3.0"' "$STUB_SOURCES/$NEWER/.claude-plugin/plugin.json" > "$STUB_SOURCES/$NEWER/.claude-plugin/plugin.json.new" && mv "$STUB_SOURCES/$NEWER/.claude-plugin/plugin.json.new" "$STUB_SOURCES/$NEWER/.claude-plugin/plugin.json"
 out=$(STUB_REV=$NEWER bash "$setup" bump "$c" 2>&1); status=$?
 bw2=$(sed -n 's/^bump checkout\t//p' <<<"$out")
 check "a later revision moves the lock in its own checkout and still not settings.json" \
@@ -448,6 +452,7 @@ rm -f "$GH_PR_STATE"
 # lock's revision, so there is nothing to bump.
 SAME=5555555555555555555555555555555555555555
 cp -a "$STUB_SOURCES/$NEW" "$STUB_SOURCES/$SAME"
+jq '.version="0.2.1"' "$STUB_SOURCES/$SAME/.claude-plugin/plugin.json" > "$STUB_SOURCES/$SAME/.claude-plugin/plugin.json.new" && mv "$STUB_SOURCES/$SAME/.claude-plugin/plugin.json.new" "$STUB_SOURCES/$SAME/.claude-plugin/plugin.json"
 lock_before=$(cat "$c/.spoolway/plugin.lock")
 heads_before=$(git -C "$c" branch --list | wc -l)
 out=$(STUB_REV=$SAME bash "$setup" bump "$c" 2>&1); status=$?
