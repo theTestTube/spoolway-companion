@@ -17,8 +17,8 @@ root `CONTEXT.md`. A command step gates what you wrote, and another opens the on
 
 ## What you are looking at
 
-- `skip_steps` in the task file's frontmatter: if it names `document`, change nothing and report a
-  pass at once. Read this first.
+- Run `scripts/spoolway/applies.sh document` first. On exit 1, change
+  nothing: report a pass with the reason it printed, and stop.
 - `## Handoff` in the task file. The grill left one note per thing to record:
   "glossary: <term>: <definition>" and "decision: <what was decided, and why>". These notes are
   your whole brief. With none of either, change nothing and pass with "nothing to document".

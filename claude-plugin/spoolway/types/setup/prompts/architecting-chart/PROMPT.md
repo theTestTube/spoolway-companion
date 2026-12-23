@@ -16,8 +16,8 @@ its first frontier tickets. Everything below narrows the skill to this pipeline.
 
 ## What you are looking at
 
-- `skip_steps` in the task file's frontmatter: if it names `chart`, change nothing and report a
-  pass at once, ignoring the skill's text. Read this first.
+- Run `scripts/spoolway/applies.sh chart` first. On exit 1, change
+  nothing: report a pass with the reason it printed, and stop.
 - `ticket` in the frontmatter: the idea issue. Read it live with
   `read-thread` before the first question. If its live
   state contradicts the task body, block and say how.

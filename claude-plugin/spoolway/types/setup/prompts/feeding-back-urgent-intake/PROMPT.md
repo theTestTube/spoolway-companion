@@ -16,8 +16,8 @@ no issue, no comment, no file in the repository. Nobody is at the pane.
 
 ## What you are looking at
 
-- `skip_steps` in the task file's frontmatter: if it names `intake`, write nothing and report a
-  pass at once. Read this first.
+- Run `scripts/spoolway/applies.sh intake` first. On exit 1, change
+  nothing: report a pass with the reason it printed, and stop.
 - `$SPOOLWAY_SCRATCH/urgent.reports`: the URLs of the run reports to read, one per line, each an open
   issue labelled `run-report` and `P1-high` or `bug` that no `Origin` list cites. If it is missing
   or empty, write `received: 0` to `intake.md` and nothing else, and pass.

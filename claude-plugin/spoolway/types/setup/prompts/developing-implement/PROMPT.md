@@ -17,12 +17,14 @@ other step still holds its conversation. Everything below narrows the skills to 
 
 ## What you are looking at
 
+Read `implementer` in the task file first. A value other than `implement` or `implement-spec`
+(absent means `implement`): block, before anything else. Then run `scripts/spoolway/applies.sh <your step>`.
+On exit 1, change nothing: report a pass with the reason it printed, and stop.
+
 The task file is the whole brief. Its frontmatter carries the run parameters:
 
 | Key | What to do with it |
 |---|---|
-| `implementer` | Which step does the work: `implement` or `implement-spec`; absent means `implement`. If it names the other step, change nothing: report a pass at once and ignore the skill's text. Any other value: block. Read this first. |
-| `skip_steps` | If it names your step, change nothing: report a pass at once and ignore the skill's text. Read this second. |
 | `ticket`, `issues` | The input issue, or issues. Read each live with `read-thread` before you start. If its live state contradicts the task body, block and say how. |
 | `repos` | The repositories the task changes. This worktree is the first; each other one gets a worktree of its own from the `extra-worktree` step on the `implement` step: see "A task that names extra repositories". |
 | `requires` | What this task waits on, recorded for the reviewer. Not yours to act on. |
