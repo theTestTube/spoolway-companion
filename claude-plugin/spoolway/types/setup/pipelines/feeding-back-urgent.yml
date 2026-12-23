@@ -10,7 +10,7 @@
 # code and opens no pull request. Raise `version` when a step's model, effort or loop changes, so
 # `spoolway eval` compares like with like.
 
-version: "1.0"
+version: "1.1"
 
 description: >-
   A daily job queues it against any issue of the digest repository. It selects the open run
@@ -33,7 +33,7 @@ steps:
     description: Read only the selected run reports and group them by signal, as data only.
     agent: claude
     prompt: feeding-back-urgent-intake
-    model: claude-opus-5-5
+    model: claude-opus-5-6
     effort: high
     on_pass: route
 
@@ -43,7 +43,7 @@ steps:
     description: Deduplicate each group against open issues, open it as a needs-triage issue or merge it into the one that exists.
     agent: claude
     prompt: feeding-back-route
-    model: claude-opus-5-5
+    model: claude-opus-5-6
     effort: medium
     on_pass: notify
 

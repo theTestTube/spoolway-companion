@@ -974,7 +974,7 @@ check "neither merge.sh nor feeding-back.sh lists the queue-state labels of its 
 
 # --- 12. The pipeline: merge after dod and before signals, repin behind it ---------------------
 
-for pair in "developing 1.12" "developing-sonnet-review 1.5" "developing-pi 2.4"; do
+for pair in "developing 1.13" "developing-sonnet-review 1.6" "developing-pi 2.4"; do
   set -- $pair; pip=$1; want=$2
   f="$exit_repo/claude-plugin/spoolway/types/setup/pipelines/$pip.yml"
   check "$pip carries version $want" 'grep -qxF "version: \"$want\"" "$f"' "$(grep '^version:' "$f")"

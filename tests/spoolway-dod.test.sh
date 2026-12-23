@@ -26,14 +26,14 @@ for p in developing developing-sonnet-review; do
   ids=$(grep -E '^  - id: ' "$f" | sed 's/^  - id: //' | tr '\n' ' ')
   check "$p: dod sits between ci and signals" 'case "$ids" in *"pin ci dod merge repin signals report"*) true ;; *) false ;; esac' "$ids"
   check "$p: dod is a Sonnet agent step at medium effort on developing-dod" \
-    'grep -q "agent: claude" <<<"$step" && grep -q "prompt: developing-dod" <<<"$step" && grep -q "model: claude-sonnet-5-5" <<<"$step" && grep -q "effort: medium" <<<"$step"' "$step"
+    'grep -q "agent: claude" <<<"$step" && grep -q "prompt: developing-dod" <<<"$step" && grep -q "model: claude-sonnet-5-6" <<<"$step" && grep -q "effort: medium" <<<"$step"' "$step"
   check "$p: dod holds no concurrency slot" 'grep -qx "    slot: false" <<<"$step"'
   check "$p: dod has no on_fail, and ci none either" '! grep -q on_fail <<<"$step" && ! awk "/^  - id: ci\$/ {on=1;next} on && /^  - id: / {exit} on && !/^[ \t]*#/" "$f" | grep -q on_fail'
   check "$p: ci passes on to dod, dod on to merge" \
     'awk "/^  - id: ci\$/ {on=1;next} on && /^  - id: / {exit} on" "$f" | grep -qx "    on_pass: dod" && grep -qx "    on_pass: merge" <<<"$step"'
 done
-check "developing is at 1.12 and the Sonnet variant at 1.5" \
-  'grep -qx "version: \"1.12\"" "$types/setup/pipelines/developing.yml" && grep -qx "version: \"1.5\"" "$types/setup/pipelines/developing-sonnet-review.yml"'
+check "developing is at 1.13 and the Sonnet variant at 1.6" \
+  'grep -qx "version: \"1.13\"" "$types/setup/pipelines/developing.yml" && grep -qx "version: \"1.6\"" "$types/setup/pipelines/developing-sonnet-review.yml"'
 
 # --- The prompts ------------------------------------------------------------------------------
 

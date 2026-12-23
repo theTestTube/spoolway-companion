@@ -15,7 +15,7 @@
 # close-on-merge label
 # (`close_on_merge: false` in the task document), and the worktree is removed at `done`.
 
-version: "1.8"
+version: "1.9"
 
 description: >-
   The owner queues a Feeding-back task against the week's digest issue and gets its run reports
@@ -30,7 +30,7 @@ steps:
     description: Read the open run reports, the digest's findings comments, every open participant issue and every open pull request of the project's repositories, and group the findings by signal, as data only.
     agent: claude
     prompt: feeding-back-intake
-    model: claude-opus-5-5
+    model: claude-opus-5-6
     effort: high
     on_pass: architecture
 
@@ -42,7 +42,7 @@ steps:
     description: Review the architecture behind the grouped signals, interview the owner over the chosen candidate, and leave the report's summary for route.
     agent: claude
     prompt: feeding-back-architecture
-    model: claude-opus-5-5
+    model: claude-opus-5-6
     effort: high
     skills: mattpocock-skills:improve-codebase-architecture
     on_pass: route
@@ -56,7 +56,7 @@ steps:
     description: Deduplicate each group against open issues, open it as a needs-triage issue or merge it into the one that exists, and answer the participant issues under the relay rule.
     agent: claude
     prompt: feeding-back-route
-    model: claude-opus-5-5
+    model: claude-opus-5-6
     effort: medium
     on_pass: counts
 
@@ -99,7 +99,7 @@ steps:
     description: Write the run's retrospective into the handoff, and file the run report the signals step called for.
     agent: claude
     prompt: feeding-back-report
-    model: claude-opus-5-5
+    model: claude-opus-5-6
     effort: high
     skills: mattpocock-skills:retro
     on_pass: collect
