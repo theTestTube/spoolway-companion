@@ -1,6 +1,6 @@
 # Moving the tasks already in the queue
 
-Reached from step 5, with `--sync-running`. A task document names no model: a step's model comes from its pipeline when its lane starts. So there is no task to edit, and an unfinished task moves by a patch in the consumer's **override layer**, which works before the take has merged.
+Reached from step 4, with `--sync-running`. A task document names no model: a step's model comes from its pipeline when its lane starts. So there is no task to edit, and an unfinished task moves by a patch in the consumer's **override layer**, which works before the take has merged.
 
 1. `bash <base>/model-sync.sh running … <name|path>` prints one `override` command per step, for the pipelines unfinished tasks use, and one `open` line per task past the queue. It runs none of them.
 2. Show the commands and the layer they join (`override list`). On the person's yes, run them, then `pipeline check`; it reads the patch at once.

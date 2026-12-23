@@ -29,11 +29,15 @@ Done when the tests pass, a second `apply` prints `nothing`, and the pull reques
 
 ## 3. Draft one task per consumer
 
-For each consumer, run `bash <base>/model-sync.sh instance …  <name|path>`, then write the task from [take-task.md](take-task.md).
+For each consumer, run `bash <base>/model-sync.sh instance … <name|path>`, then write the task from [take-task.md](take-task.md).
 
 Done when every consumer has a draft that passes `task contract --from` and `queue add --dry-run`, or a stated reason it needs none.
 
-## 4. Queue
+## 4. Move what is running (`--sync-running` only)
+
+It works before the source has merged, so do it now, not after the queue: read [sync-running.md](sync-running.md).
+
+## 5. Queue
 
 A lane that starts before the merge and the install finds nothing to take, and `requires:` holds only the merge step. So queue once all three hold:
 
@@ -45,10 +49,6 @@ Then `timeout 60 spoolway -C <root> queue add --from <draft> < /dev/null` for ea
 
 Done when `queue list` shows each task, or the person has the list of what is drafted, not queued, and what it waits on.
 
-## 5. Move what is running (`--sync-running` only)
-
-Read [sync-running.md](sync-running.md).
-
 ## 6. Hand over
 
-Give the person, as `to do:` lines: `spoolway models refresh` when `spoolway models` shows the target as `unknown` or lacks it (an unpriced model escapes `unattended.max_cost_usd`); and in each consumer, once its task merges, `spoolway dispatch reload`, or a dispatcher restart when `unattended.blocked_*` changed.
+Give the person, as `to do:` lines: `spoolway models refresh` when `spoolway models` shows the target as `unknown` or lacks it (its runs have no known cost until then); and in each consumer, once its task merges, `spoolway dispatch reload`, or a dispatcher restart when `unattended.blocked_*` changed.

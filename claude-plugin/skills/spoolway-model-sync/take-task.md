@@ -22,6 +22,7 @@ What the body has to say, beyond the template:
 
 - **The take.** In the task's worktree, the lane runs `bash <installPath>/spoolway/types.sh write`, with the `installPath` of the user-scope record read when it runs. `setup.sh bump` opens a branch and a pull request of its own, so it stays out of a lane.
 - **The precondition, first.** The installed `types.manifest` carries the target; when it does not, block and name the two update commands.
+- **The drift gate.** Once the install moves, it is ahead of the consumer's lock until the take merges. Read the consumer's first step and the dispatcher's environment: when a drift check there refuses an install that is ahead, the lane stops before the take, and so does every other task that starts. Then the person takes the types first with `/spoolway-companion:setup bump`, and the task keeps only the consumer's `own` lines.
 - **What rides along.** The take brings everything merged since the consumer's lock. Name that range (`git log <lock>..<merge> -- claude-plugin/spoolway/types`), so that the reviewer expects it. A consumer with a `types.subset` adds the paths that range newly ships and its taken prompts read, before the write: `types.sh` takes only what the file names.
 - **Criteria:** the lock names a revision that contains the source's merge; no taken pipeline names the old id; the consumer's own lines listed by name hold the target; `pipeline check` passes; every page the take made stale is re-verified or recompiled.
 
