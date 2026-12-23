@@ -33,6 +33,10 @@
 # told about the drift on each one. Any other value, or none, denies.
 #
 # Drift is recomputed on every call, so the gate lifts as soon as the install matches.
+# A lane whose step does not apply (`scripts/spoolway/applies.sh "$SPOOLWAY_STEP"` exits 1: the
+# project's copy, else the plugin's own) writes nothing under the protected path, so its session
+# start carries the user's message but no context telling the agent to block or keep out. A lane
+# whose step applies, and any session outside a lane, is told as before.
 # The hook never blocks the session: every path exits 0.
 
 set -u
@@ -257,6 +261,16 @@ evaluate() {
   esac
 }
 
+# step_skipped: true when this lane's step is one applies.sh answers 1 for.
+step_skipped() {
+  [ -n "${SPOOLWAY_STEP:-}" ] || return 1
+  local script="$project_dir/scripts/spoolway/applies.sh"
+  [ -f "$script" ] || script="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/spoolway/types/scripts/spoolway/applies.sh"
+  [ -f "$script" ] || return 1
+  (cd "$project_dir" 2>/dev/null && bash "$script" "$SPOOLWAY_STEP" >/dev/null 2>&1 </dev/null)
+  [ $? -eq 1 ]
+}
+
 session_start() {
   evaluate
   [ -z "$drift_lines$undecided_lines" ] && return
@@ -275,6 +289,7 @@ session_start() {
     context+="$remedy"
   fi
   [ -n "$undecided_lines" ] && message+=$'\n'"$undecided_lines"
+  if [ -n "$context" ] && step_skipped; then context=""; fi
 
   jq -n --arg message "${message%$'\n'}" --arg context "${context%$'\n'}" '
     {systemMessage: $message}

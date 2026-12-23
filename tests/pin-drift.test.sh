@@ -5,7 +5,7 @@
 
 set -u
 # The machine's own switch must not change what the hook answers here.
-unset SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK PIN_DRIFT_PROTECTED
+unset SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK PIN_DRIFT_PROTECTED "${!SPOOLWAY_@}"
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 hook="$repo/claude-plugin/hooks/pin-drift"
@@ -92,6 +92,16 @@ run pre-tool-use "$(write_input Edit ".wiki/index.md")"; denied "drift: Edit of 
 expect_jq "drift: deny reason carries the update command" '.hookSpecificOutput.permissionDecisionReason | contains("claude plugin update spoolway-companion@spoolway-companion --scope user")'
 run pre-tool-use "$(write_input Write "$project/src/app.ts")"; expect_silent "drift: Write outside .wiki/ passes"
 run pre-tool-use "$(write_input Write "$project/wiki/a.md")"; expect_silent "drift: Write under wiki/ (no dot) passes"
+
+# 2a. A lane whose step does not apply (applies.sh answers 1) gets no block context; one whose step
+# applies still does, and the PreToolUse deny is the same for both.
+printf -- '---\nid: demo\nbase: main\nskip_steps:\n  - spec\n---\n\n## Context\n' >"$work/lane-task.md"
+out="$(printf '{"cwd":"%s"}' "$project" | SPOOLWAY_STEP=spec SPOOLWAY_TASK_FILE="$work/lane-task.md" PATH="$bin:$PATH" CLAUDE_PROJECT_DIR="$project" CLAUDE_CONFIG_DIR="$config" bash "$hook" session-start)"; status=$?
+expect_jq "drift, step skipped: the user is still told, the agent gets no context to block on"   '(.systemMessage | contains("installed 111111111111")) and .hookSpecificOutput == null'
+out="$(printf '{"cwd":"%s"}' "$project" | SPOOLWAY_STEP=implement SPOOLWAY_TASK_FILE="$work/lane-task.md" PATH="$bin:$PATH" CLAUDE_PROJECT_DIR="$project" CLAUDE_CONFIG_DIR="$config" bash "$hook" session-start)"; status=$?
+expect_jq "drift, step applies: the agent is still told to keep out of .wiki/"   '.hookSpecificOutput.additionalContext | contains("Do not write into .wiki/")'
+out="$(printf '%s' "$(write_input Write "$project/.wiki/concepts/a.md")" | SPOOLWAY_STEP=spec SPOOLWAY_TASK_FILE="$work/lane-task.md" PATH="$bin:$PATH" CLAUDE_PROJECT_DIR="$project" CLAUDE_CONFIG_DIR="$config" bash "$hook" pre-tool-use)"; status=$?
+denied "drift, step skipped: Write under .wiki/ is still denied"
 
 # 3. Update lifts the gate: the record now carries the locked revision.
 installed "\"$LOCK_SHA\""
