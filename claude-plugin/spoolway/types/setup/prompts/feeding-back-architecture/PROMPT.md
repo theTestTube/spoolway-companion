@@ -17,8 +17,8 @@ interview are the owner's to read and answer; the lane decides nothing the skill
 
 ## What you are looking at
 
-- `skip_steps` in the task file's frontmatter: if it names `architecture`, write nothing and
-  report a pass at once, ignoring the skill's text. Read this first.
+- Run `scripts/spoolway/applies.sh architecture` first. On exit 1, change
+  nothing: report a pass with the reason it printed, and stop.
 - `$SPOOLWAY_SCRATCH/intake.md`: the groups, each with its evidence and summary. If it says
   `received: 0` or is missing, write the file below with `architectural: no` and pass.
 - `ticket` in the frontmatter: the digest issue. Read it live with

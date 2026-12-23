@@ -110,7 +110,7 @@ check "resolve and chart still forbid edit, commit and push" \
   'grep -qF "Never edit a file in the repository, never commit and never push" "$resolve"'
 check "the templates carry the Developing exception" \
   'grep -qF "a Developing task, instead," "$types/templates/tasks/architecting.md" && grep -qF "drafted by an Architecting lane" "$types/templates/tasks/developing.md"'
-check "resolve passes at once when skip_steps names it" 'grep -qF "if it names \`resolve\`" "$resolve"'
+check "resolve asks applies.sh whether it runs" 'grep -qF "scripts/spoolway/applies.sh resolve" "$resolve"'
 check "resolve works only the ticket the task document names and blocks otherwise" \
   'grep -qF "It is the only ticket you" "$resolve" && grep -qF "Block, and say how, when" "$resolve" && grep -qF "Never touch a ticket other than the one named" "$resolve"'
 check "resolve drafts into pending/ and queues none" \
@@ -124,7 +124,7 @@ check "the template body carries resolve-mode lines and the drafts keep them" \
 check "resolve sends beyond-destination work to Out of scope without a ticket or a rewire" \
   'grep -qF "create no ticket for it" "$resolve" && grep -qF "from the new ticket" "$resolve" && ! grep -qF "rewire an edge" "$resolve"'
 artifact="$types/prompts/architecting-artifact/PROMPT.md"
-check "artifact passes at once when skip_steps names it" 'grep -qF "if it names \`artifact\`" "$artifact"'
+check "artifact asks applies.sh whether it runs" 'grep -qF "scripts/spoolway/applies.sh artifact" "$artifact"'
 check "artifact reads the map's Notes first and updates a named page in place, else creates one and writes the link into the Notes" \
   'grep -qF "Read the map'"'"'s Notes live" "$artifact" && grep -qF "publish with that \`url\`" "$artifact" && grep -qF "publish without \`url\`" "$artifact" && grep -qF "Overview page: <url>" "$artifact"'
 check "artifact is in English, private and decides nothing" \
@@ -138,7 +138,7 @@ check "the template's Non-goals and ACs carry the overview page" \
 spec="$types/prompts/architecting-spec/PROMPT.md"
 check "spec cites the mode table and resolves none" \
   'grep -qF "the mode table in" "$spec" && grep -qF "You own no ticket and resolve none" "$spec"'
-check "spec passes at once when skip_steps names it" 'grep -qF "if it names \`spec\`" "$spec"'
+check "spec asks applies.sh whether it runs" 'grep -qF "scripts/spoolway/applies.sh spec" "$spec"'
 check "spec builds only from Decisions so far and the closed tickets, not a conversation" \
   'grep -qF "Decisions so far" "$spec" && grep -qF "resolution comment" "$spec" && grep -qF "Nothing from this conversation" "$spec"'
 check "spec blocks when a ticket it needs is still open" 'grep -qF "a ticket the spec needs is still open" "$spec"'

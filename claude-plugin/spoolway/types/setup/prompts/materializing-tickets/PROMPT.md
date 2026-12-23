@@ -16,8 +16,8 @@ draft one Developing task per ticket. Everything below narrows the skill to this
 
 ## What you are looking at
 
-- `skip_steps` in the task file's frontmatter: if it names `tickets`, change nothing and report a
-  pass at once, ignoring the skill's text. Read this first.
+- Run `scripts/spoolway/applies.sh tickets` first. On exit 1, change
+  nothing: report a pass with the reason it printed, and stop.
 - `ticket` in the frontmatter: the spec, the parent of every ticket. Read it live with
   `read-thread`. If it is not open, block.
 - `$SPOOLWAY_SCRATCH/breakdown.md`: the breakdown the owner approved in the grill. It is the

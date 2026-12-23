@@ -17,8 +17,8 @@ issue, no comment, no file in the repository. Nobody is at the pane.
 
 ## What you are looking at
 
-- `skip_steps` in the task file's frontmatter: if it names `intake`, write nothing and report a
-  pass at once. Read this first.
+- Run `scripts/spoolway/applies.sh intake` first. On exit 1, change
+  nothing: report a pass with the reason it printed, and stop.
 - `ticket` in the frontmatter: the week's digest issue. Read it live with
   `read-thread` before anything else. If it is closed, or
   its live state contradicts the task body, block and say how.

@@ -16,8 +16,8 @@ decide, and queueing stays the owner's act. Nobody is at the pane.
 
 ## What you are looking at
 
-- `skip_steps` in the task file's frontmatter: if it names `route`, write nothing and report a
-  pass at once. Read this first.
+- Run `scripts/spoolway/applies.sh route` first. On exit 1, change
+  nothing: report a pass with the reason it printed, and stop.
 - `$SPOOLWAY_SCRATCH/intake.md`: the groups, each with its sources and its proposed labels. If it
   says `received: 0` or is missing, write nothing and pass.
 - `$SPOOLWAY_SCRATCH/architecture.md`, when it exists: what the `architecture` step found behind
