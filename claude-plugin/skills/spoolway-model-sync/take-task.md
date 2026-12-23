@@ -22,7 +22,7 @@ What the body has to say, beyond the template:
 
 - **The take.** In the task's worktree, the lane runs `bash <installPath>/spoolway/types.sh write`, with the `installPath` of the user-scope record read when it runs. `setup.sh bump` opens a branch and a pull request of its own, so it stays out of a lane.
 - **The precondition, first.** The installed `types.manifest` carries the target; when it does not, block and name the two update commands.
-- **What rides along.** The take brings everything merged since the consumer's lock. Name that range (`git log <lock>..<merge> -- claude-plugin/spoolway/types`), so that the reviewer expects it.
+- **What rides along.** The take brings everything merged since the consumer's lock. Name that range (`git log <lock>..<merge> -- claude-plugin/spoolway/types`), so that the reviewer expects it. A consumer with a `types.subset` adds the paths that range newly ships and its taken prompts read, before the write: `types.sh` takes only what the file names.
 - **Criteria:** the lock names a revision that contains the source's merge; no taken pipeline names the old id; the consumer's own lines listed by name hold the target; `pipeline check` passes; every page the take made stale is re-verified or recompiled.
 
 Check with `timeout 60 spoolway -C <root> task contract --from <draft> < /dev/null`, then `queue add --from <draft> --dry-run`.
