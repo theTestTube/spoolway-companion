@@ -11,7 +11,10 @@
 #
 # `write` takes its revision from the install record of the copy it runs from and records it in
 # .spoolway/plugin.lock: the lock is the only place a consumer names the revision it took, and it
-# reads nothing from .claude/settings.json. It refuses, writing nothing, when this copy is not an
+# reads nothing from .claude/settings.json. It also records this copy's monotonic version (the
+# `version` of its own .claude-plugin/plugin.json) beside the revision: the pin-verdict module
+# orders the installed companion against the lock by it, so a consumer blocks only when its
+# install is older than the lock. It refuses, writing nothing, when this copy is not an
 # installed plugin, does not match its own manifest, or when a path it would write or delete has
 # uncommitted changes. A path the previous
 # lock listed and this revision no longer ships is deleted. The lock holds no date, so writing
@@ -67,6 +70,15 @@ installed_revision() {
   jq -r --arg root "$root" '[.plugins[]?[]? | select(.installPath == $root) | .gitCommitSha // empty] | first // empty' "$installed"
 }
 
+# plugin_version: this copy's monotonic version, from its own .claude-plugin/plugin.json, or
+# nothing for a copy that carries no version. Written into the lock beside the revision, where
+# pin-verdict orders the install.
+plugin_version() {
+  local f=$here/../.claude-plugin/plugin.json
+  [ -r "$f" ] || return 0
+  jq -r '.version // empty' "$f" 2>/dev/null || true
+}
+
 # subset_paths <consumer>: the consumer paths .spoolway/types.subset names, in file order, with
 # whole-line comments and blank lines dropped. Prints nothing when the consumer has no subset.
 subset_paths() {
@@ -85,9 +97,10 @@ write() {
   git -C "$consumer" rev-parse --git-dir >/dev/null 2>&1 || die "$consumer is not a git checkout"
   command -v jq >/dev/null || die "jq is not installed"
 
-  local rev
+  local rev version
   rev=$(installed_revision)
   [ -n "$rev" ] || die "this copy ($here) is not an installed $PLUGIN plugin, so its revision is unknown; install it with \`claude plugin install $PLUGIN@$MARKETPLACE --scope user\`, restart Claude Code, and run this from the installed plugin"
+  version=$(plugin_version)
 
   local full want subset missing note=""
   full=$(manifest)
@@ -140,6 +153,7 @@ $dirty"
     echo "# Written by /$PLUGIN:spoolway-types from the $PLUGIN plugin at the revision below; do not edit by hand."
     echo "plugin $PLUGIN"
     echo "revision $rev"
+    if [ -n "$version" ]; then echo "version $version"; fi
     printf '%s\n' "$want"
   } > "$consumer/$LOCK"
 
