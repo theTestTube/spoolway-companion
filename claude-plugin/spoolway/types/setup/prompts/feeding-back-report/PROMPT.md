@@ -16,8 +16,8 @@ narrows the skill to this pipeline.
 
 ## What you are looking at
 
-- `skip_steps` in the task file's frontmatter: if it names `report`, change nothing and report a
-  pass at once, ignoring the skill's text. Read this first.
+- Run `scripts/spoolway/applies.sh report` first. On exit 1, change
+  nothing: report a pass with the reason it printed, and stop.
 - `## Status Log` and `## Handoff` in the task file: every transition, and what each step passed
   on.
 - `$SPOOLWAY_SCRATCH`: `intake.md` (the groups), `route.md` and `route.applied.tsv` (what each

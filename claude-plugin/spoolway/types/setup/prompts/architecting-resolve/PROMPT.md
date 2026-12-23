@@ -16,8 +16,8 @@ the frontier tickets its answer opens. Everything below narrows the skill to thi
 
 ## What you are looking at
 
-- `skip_steps` in the task file's frontmatter: if it names `resolve`, change nothing and report a
-  pass at once, ignoring the skill's text. Read this first.
+- Run `scripts/spoolway/applies.sh resolve` first. On exit 1, change
+  nothing: report a pass with the reason it printed, and stop.
 - `ticket` in the frontmatter: the one ticket you work, as a full URL. It is the only ticket you
   claim, resolve or close. Read it live with `read-thread`
   before you do anything else. **Block, and say how, when** it is closed, is already claimed by

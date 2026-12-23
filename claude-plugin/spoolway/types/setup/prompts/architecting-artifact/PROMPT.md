@@ -15,8 +15,8 @@ opens to see where the map stands. It follows the tickets and decides nothing.
 
 ## What you are looking at
 
-- `skip_steps` in the task file's frontmatter: if it names `artifact`, change nothing and report a
-  pass at once. Read this first. Resolve-mode tasks name it.
+- Run `scripts/spoolway/applies.sh artifact` first. On exit 1, change
+  nothing: report a pass with the reason it printed, and stop.
 - `ticket` in the frontmatter: the idea issue in chart mode, the map in spec mode, as a full URL.
   Read it live with `read-thread` before you do
   anything else. In chart mode the map is the one `$SPOOLWAY_SCRATCH/chart.md` names; in spec mode

@@ -16,8 +16,8 @@ below narrows the skill to this pipeline.
 
 ## What you are looking at
 
-- `skip_steps` in the task file's frontmatter: if it names `recall`, write nothing and report a
-  pass at once, ignoring the skill's text. Read this first.
+- Run `scripts/spoolway/applies.sh recall` first. On exit 1, change
+  nothing: report a pass with the reason it printed, and stop.
 - `ticket` in the frontmatter: the idea issue. Read it live with
   `read-thread` before you search. If its live state
   contradicts the task body, block and say how.
