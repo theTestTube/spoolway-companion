@@ -104,6 +104,20 @@ run pre-tool-use "$(write_input Edit ".wiki/index.md")"; denied "older: Edit of 
 expect_jq "older: deny reason carries the update command" '.hookSpecificOutput.permissionDecisionReason | contains("claude plugin update spoolway-companion@spoolway-companion --scope user")'
 run pre-tool-use "$(write_input Write "$project/src/app.ts")"; expect_silent "older: Write outside .wiki/ passes"
 
+# 3a. A lane whose step does not apply (applies.sh answers 1) gets no context to block on; one whose
+# step applies still does, and the PreToolUse deny is the same for both.
+printf -- '---\nid: demo\nbase: main\nskip_steps:\n  - spec\n---\n\n## Context\n' > "$work/lane-task.md"
+export SPOOLWAY_TASK_FILE="$work/lane-task.md" SPOOLWAY_STEP=spec
+run session-start
+expect_jq "older, step skipped: the user is still told, the agent gets no context to block on" \
+  '(.systemMessage | contains("install (0.0.9) is older")) and .hookSpecificOutput == null'
+run pre-tool-use "$(write_input Write "$project/.wiki/concepts/a.md")"; denied "older, step skipped: Write under .wiki/ is still denied"
+export SPOOLWAY_STEP=implement
+run session-start
+expect_jq "older, step applies: the agent is still told to keep out of .wiki/" \
+  '.hookSpecificOutput.additionalContext | contains("Do not write into .wiki/")'
+unset SPOOLWAY_TASK_FILE SPOOLWAY_STEP
+
 # 4. Undecidable: no user-scope record, or a lock without a version.
 setup norecord
 jq -n '{version: 2, plugins: {}}' > "$config/plugins/installed_plugins.json"
