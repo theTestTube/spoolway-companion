@@ -3,7 +3,7 @@ A Developing task drafted by an Architecting lane (chart or resolve mode) for a 
 ticket whose work changes a tracked file carries, in its frontmatter,
 
   pipeline: developing
-  ticket: https://github.com/<owner>/<repo>/issues/<n>   the map ticket, as a full URL
+  ticket: <the item's full URL as the tracker gives it, such as https://github.com/<owner>/<repo>/issues/<n>>   the map ticket, as a full URL
   close_on_merge: true
   base: <copied from the drafting task's own base:>
   group_description: <one line>                          when the project's contract requires it

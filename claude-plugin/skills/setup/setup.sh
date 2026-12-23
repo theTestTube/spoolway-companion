@@ -69,6 +69,10 @@ types=$plugin_root/spoolway/types
 config_dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 installed=$config_dir/plugins/installed_plugins.json
 
+# The one record-picking rule and the pin verdict, shared with hooks/pin-drift.
+# shellcheck source=../../spoolway/types/scripts/spoolway/pin-verdict.sh
+. "$types/scripts/spoolway/pin-verdict.sh"
+
 die() { echo "spoolway-setup: $*" >&2; exit 1; }
 usage() {
   echo "usage: setup.sh detect [<consumer>] | plan|apply <answers> [<consumer>] | labels <owner/repo> [--create] | bump [<consumer>] | pages <checkout> | pin-pages <checkout> <slug>... | bump-pr <checkout> | bump-finish <checkout> | memex plan|apply <answers> | prune [--dry-run] | spoolway-version [<version>] | gap <to> | probe <version> | probe-run [<dir>] | queue-snapshot | discover | salvage <task> | fresh-id <id>..." >&2
@@ -145,10 +149,10 @@ enabled_wiki() {
   jq -r '[(.enabledPlugins // {}) | keys[] | select(startswith("wiki@"))] | first // empty' "$consumer/$SETTINGS"
 }
 
-# record <plugin>@<marketplace> <field>: that field of the user-scope install record.
+# record <plugin>@<marketplace> <field>: that field of the install record, picked by the same rule
+# as the pin verdict: the newest user-scope record by `lastUpdated`.
 record() {
-  [ -f "$installed" ] || return 0
-  jq -r --arg id "$1" --arg f "$2" '[(.plugins[$id] // [])[] | select(.scope == "user") | .[$f] // empty] | first // empty' "$installed"
+  pin_verdict_pick "$installed" "$1" "$2"
 }
 
 # old_plugin: the name of another plugin that owns this consumer's types, or nothing. Read from
@@ -242,7 +246,7 @@ subset_for() {
 # names and the subset lacks. The subset is the consumer's own, so its comments and its order stay
 # and the missing paths are appended; a path it names that subset_for does not is left as it is.
 # A path the install's types.manifest does not ship is never added, so a subset the install has
-# outgrown is not made worse (the pin-drift hook names those for a person). Sets subset_changed
+# outgrown is not made worse (types.sh write refuses a subset that names one). Sets subset_changed
 # when it added any, so take_types takes the types again whatever the lock's revision. Nothing
 # when the consumer has no subset, and nothing written in a plan.
 subset_changed=0
@@ -432,7 +436,8 @@ install_plugin() {
 
 # same_types <plugin root>: the consumer's lock holds the very hash lines the install's
 # types.manifest ships, cut to .spoolway/types.subset as types.sh write cuts it: a retake would
-# move only the lock's revision. The pin-drift hook calls the install matching by the same rule.
+# move only the lock's revision and version. It is the content check that keeps a merge shipping
+# the same types from making a bump pull request for every consumer.
 same_types() {
   local manifest=$1/spoolway/types.manifest subset=$consumer/.spoolway/types.subset shipped locked
   [ -r "$manifest" ] && [ -f "$consumer/$LOCK" ] || return 1
@@ -458,6 +463,21 @@ take_types() {
   # subset_for takes and the subset lacks is taken now, whatever the lock's revision.
   subset_reconcile "$root"
   if [ -n "$rev" ] && [ "$lock_rev" = "$rev" ] && [ "$subset_changed" = 0 ]; then note "kept the types: $LOCK is at ${rev:0:12}"; return; fi
+  # The pin verdict decides, by the version the lock records beside its revision, whether the
+  # retake would move anything but the lock itself.
+  pin_verdict "$installed" "$consumer/$LOCK"
+  if [ "$PIN_VERDICT" = match ] && [ "$subset_changed" = 0 ]; then
+    # The same version at another revision (a bump's own merge): the retake would move only the
+    # lock's revision, so there is nothing to take.
+    types_same=1
+    note "kept the types: the plugin's types are unchanged at ${rev:0:12}, so $LOCK stays at ${lock_rev:0:12}"
+    return
+  fi
+  if [ "$PIN_VERDICT" = "install older" ]; then
+    note "kept the types: the user-scope install (${PIN_VERDICT_INSTALLED:-unknown}) is older than $LOCK (${PIN_VERDICT_LOCKED:-unknown}); update it first:"
+    note "  claude plugin update $PLUGIN@$MARKETPLACE --scope user"
+    return
+  fi
   if [ "$subset_changed" = 0 ] && [ -n "$root" ] && same_types "$root"; then
     types_same=1
     note "kept the types: the plugin's types are unchanged at ${rev:0:12}, so $LOCK stays at ${lock_rev:0:12}"
@@ -865,7 +885,7 @@ bump() {
     git -C "$origin" worktree remove --force "$wt"
     if [ "$types_same" = 1 ]; then
       # Committing only a new revision would make another commit for every consumer, the
-      # companion included, to bump to; pin-drift already counts this install as matching.
+      # companion included, to bump to; the pin verdict at most warns on the same types.
       say "nothing to bump: the plugin's types are unchanged; the retake at ${rev:0:12} would move only the revision in $LOCK. No branch, no pull request; $SETTINGS was not touched; restart Claude Code to load ${rev:0:12}"
     else
       say "nothing changed: no branch, no pull request; $SETTINGS was not touched; restart Claude Code to load ${rev:0:12}"

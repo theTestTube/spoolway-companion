@@ -42,3 +42,4 @@ scripts/spoolway/stale-pages-stub.sh
 scripts/spoolway/stale-pages.sh
 scripts/spoolway/issue-body.sh
 scripts/spoolway/tracker.sh
+.spoolway/tracker-slots/github.md

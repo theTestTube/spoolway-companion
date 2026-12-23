@@ -19,7 +19,35 @@ clearing it. This task only: the rest of the run is not yours.
 - `## Handoff`: the findings of a failed review, and where a failed command step left its log.
 - The stopped lane's transcript, through `spoolway lane`.
 - The task's acceptance criteria and non-goals, and its input issue (`ticket` or `issues`), read
-  live with `gh issue view <n> --json state,labels,body,comments`.
+  live with `read-thread`.
+
+## The tracker slot
+
+This prompt names each read or change of an issue by an operation id (`read-thread`, `create-item`
+and the rest), and the tracker slot says which call performs it. Read the slot's path once, in its
+own shell:
+
+    . scripts/spoolway/lib.sh && companion_env TRACKER_SLOT
+
+- Empty: the slot is `.spoolway/tracker-slots/github.md`. If that file is missing, the repository
+  took its types before it shipped: perform the operation with `gh`, as this prompt names it (its
+  options and fields), and leave one `for a person:` handoff note to add the file.
+- Set: read that file, its path relative to the checkout's root or absolute. In the section of the
+  operation, run its `call`: a line starting `$ ` in the Bash tool, any other line as a tool call,
+  with `${TRACKER_MCP_PREFIX}` written out from `companion_env TRACKER_MCP_PREFIX`.
+- What an operation means, its labels and the layout of a map stay in `docs/agents/issue-tracker.md`
+  and `docs/agents/triage-labels.md`: the slot says only which call performs it. Pull requests are
+  no operation of it and stay with `gh pr`.
+- With a slot set, never fall back to `gh`: block, naming the operation id, when the file cannot be
+  read or an entry needs `${TRACKER_MCP_PREFIX}` and it is empty (an `ENVIRONMENT:` block), when the
+  operation's section is missing or `unsupported`, or when a call fails or its tool is not there
+  (name the slot's `server:` line).
+- When a declaration you relied on (`body-fidelity`, `marker-survival`, `citation-discovery`,
+  `author-association`, `state-mapping`, `create-idempotence`) is not at its verified value, say so in
+  one handoff note naming it. With `body-fidelity: unverified`, change no body.
+- An agent with no MCP tools (the `pi` lanes share this prompt) runs the GitHub slot when the key is
+  empty, and blocks, naming the tool call it cannot make, when the slot names one. Unverified: whether
+  such an agent can reach an MCP server.
 
 ## How to do it here
 

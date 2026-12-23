@@ -19,13 +19,41 @@ draft one Developing task per ticket. Everything below narrows the skill to this
 - `skip_steps` in the task file's frontmatter: if it names `tickets`, change nothing and report a
   pass at once, ignoring the skill's text. Read this first.
 - `ticket` in the frontmatter: the spec, the parent of every ticket. Read it live with
-  `gh issue view <n> --json state,labels,body,comments`. If it is not open, block.
+  `read-thread`. If it is not open, block.
 - `$SPOOLWAY_SCRATCH/breakdown.md`: the breakdown the owner approved in the grill. It is the
   whole list. If it is missing or does not say the owner approved it, block.
 - `$SPOOLWAY_SCRATCH/tickets.md`: if it exists you have been here before. Read "When you come
   back" below before anything else.
 - `spoolway task contract`, printed by the command: the shape of a task document.
   `.spoolway/templates/tasks/developing.md` is the body a Developing task takes.
+
+## The tracker slot
+
+This prompt names each read or change of an issue by an operation id (`read-thread`, `create-item`
+and the rest), and the tracker slot says which call performs it. Read the slot's path once, in its
+own shell:
+
+    . scripts/spoolway/lib.sh && companion_env TRACKER_SLOT
+
+- Empty: the slot is `.spoolway/tracker-slots/github.md`. If that file is missing, the repository
+  took its types before it shipped: perform the operation with `gh`, as this prompt names it (its
+  options and fields), and leave one `for a person:` handoff note to add the file.
+- Set: read that file, its path relative to the checkout's root or absolute. In the section of the
+  operation, run its `call`: a line starting `$ ` in the Bash tool, any other line as a tool call,
+  with `${TRACKER_MCP_PREFIX}` written out from `companion_env TRACKER_MCP_PREFIX`.
+- What an operation means, its labels and the layout of a map stay in `docs/agents/issue-tracker.md`
+  and `docs/agents/triage-labels.md`: the slot says only which call performs it. Pull requests are
+  no operation of it and stay with `gh pr`.
+- With a slot set, never fall back to `gh`: block, naming the operation id, when the file cannot be
+  read or an entry needs `${TRACKER_MCP_PREFIX}` and it is empty (an `ENVIRONMENT:` block), when the
+  operation's section is missing or `unsupported`, or when a call fails or its tool is not there
+  (name the slot's `server:` line).
+- When a declaration you relied on (`body-fidelity`, `marker-survival`, `citation-discovery`,
+  `author-association`, `state-mapping`, `create-idempotence`) is not at its verified value, say so in
+  one handoff note naming it. With `body-fidelity: unverified`, change no body.
+- An agent with no MCP tools (the `pi` lanes share this prompt) runs the GitHub slot when the key is
+  empty, and blocks, naming the tool call it cannot make, when the slot names one. Unverified: whether
+  such an agent can reach an MCP server.
 
 ## How to do it here
 
@@ -43,15 +71,16 @@ whose title or `repos` differs from the breakdown.
 
 1. Open the tickets in dependency order, blockers first. The repository is the project's, as
    the consumer's `docs/agents/projects.md` names it (without that file, this repository's own
-   GitHub repository). Use the skill's issue template, with
+   container, as `resolve-container` gives it). Use the skill's issue template, with
    the breakdown's title verbatim as the issue's title. Under "Parent" write
    `Part of <the spec's URL>`.
-2. Before each `gh issue create`, look for the ticket where a lane that stopped halfway would
-   have left it: under the spec (`gh api repos/<owner>/<repo>/issues/<n>/sub_issues`) and in the
-   target repository by title (`gh issue list -R <owner>/<repo> --state open --search "<title> in:title"`).
+2. Before each `create-item`, look for the ticket where a lane that stopped halfway would
+   have left it: under the spec (`list-items` with `--child-of` the spec and `--state all`) and in the
+   target repository by title (`search-items` of `<owner>/<repo>` with `--state open` and `--in title`
+   on the title).
    A title that is already there is that ticket: use it, and open nothing. An issue opened twice
    cannot be taken back by a lane.
-3. The moment `gh issue create` answers, before any label or link, append the ticket's line to
+3. The moment `create-item` answers, before any label or link, append the ticket's line to
    `$SPOOLWAY_SCRATCH/tickets.md`, so that a lane that stops halfway leaves a true record:
 
        - <the ticket's full URL> | draft: <task id>
@@ -60,17 +89,15 @@ whose title or `repos` differs from the breakdown.
    `draft: none` is only for a ticket of a project this queue does not dispatch (see
    `docs/agents/projects.md`): a person drafts that task in its own project. Say so in a handoff
    note, one per ticket.
-4. Label each ticket `ready-for-agent` and its category, `bug` or `enhancement`. A label the
+4. Label each ticket (`edit-labels`, one label per call) `ready-for-agent` and its category, `bug` or `enhancement`. A label the
    target repository does not have is left off and named in a handoff note; never create a label.
-5. Link each ticket with the tracker's own relations, never prose alone. Both take the numeric
-   `id` of an issue, which is not its number: `gh api repos/<owner>/<repo>/issues/<n> --jq .id`.
-   - sub-issue of the spec:
-     `gh api -X POST repos/<spec owner>/<spec repo>/issues/<spec n>/sub_issues -F sub_issue_id=<ticket id>`
-   - blocked by another ticket:
-     `gh api -X POST repos/<owner>/<repo>/issues/<n>/dependencies/blocked_by -F issue_id=<blocker id>`
+5. Link each ticket with the tracker's own relations (`link-items`), never prose alone:
+   - child of the spec: `link-items` with the kind `child-of`, the ticket and the spec;
+   - blocked by another ticket: `link-items` with the kind `blocked-by`, the ticket and the blocker.
 
-   Both work across repositories. If the tracker refuses one, leave the "Blocked by" line of the
-   ticket's body as the record and name the refusal in a handoff note.
+   Both work across repositories where the tracker allows it. If the tracker refuses one, or the slot
+   marks `link-items` `unsupported`, leave the "Blocked by" line of the ticket's body as the record
+   and name the refusal in a handoff note.
 6. For every other ticket write `$SPOOLWAY_SCRATCH/drafts/<task id>.md`, a Developing task
    document, with this frontmatter and no other key:
    - `id`: lowercase letters, digits and hyphens, starting with a letter, such as
@@ -132,8 +159,8 @@ for help.
 - Never close the spec, edit its body or take a label off it. Never open anything in a
   feedback repository `docs/agents/projects.md` names as private.
 - Never write into `pending/`, never run `spoolway queue`, and never queue a draft.
-- Never run a step's script: nothing under `scripts/spoolway/` but the sourcing of `lib.sh`, not
-  with `--help` and not to read it. The dispatcher runs each one when the task reaches its step,
+- Never run a step's script: nothing under `scripts/spoolway/` but the sourcing of `lib.sh` and the
+  `call` of a tracker slot entry, not with `--help` and not to read it. The dispatcher runs each one when the task reaches its step,
   and it refuses every other caller. Read a script with a file read.
 - Never copy participant feedback, a secret or a credential into a ticket or a draft.
 - Never edit a file in the repository. The one pull request of this pipeline holds what the

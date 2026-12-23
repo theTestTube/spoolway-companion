@@ -32,7 +32,7 @@ check "intake keeps the metadata fields of a participant issue and never reads i
   'grep -qF "Keep only its \`number\`, \`url\`, \`labels\`, \`state\`, \`createdAt\` and" "$intake" && grep -qF "the title is never read" "$intake"'
 check "route writes the public URL in the mirror's Origin list, through the command" \
   'grep -qF "origins.md" "$route" && grep -qF "writes that URL in an \`Origin\` list on the mirror" "$route"'
-check "the pipeline version is past 1.6" 'grep -qxF "version: \"1.8\"" "$types/pipelines/feeding-back.yml"'
+check "the pipeline version is past 1.6" 'grep -qxF "version: \"1.9\"" "$types/pipelines/feeding-back.yml"'
 
 # --- A stateful stub `gh` ---------------------------------------------------------------------
 

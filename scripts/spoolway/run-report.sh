@@ -35,6 +35,9 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=lib.sh
 . "$here/lib.sh"
+[ -f "$here/tracker.sh" ] || { echo "ENVIRONMENT: scripts/spoolway/tracker.sh is missing beside run-report.sh. Add \`scripts/spoolway/tracker.sh\` to .spoolway/types.subset when the repository has one, run \`/spoolway-companion:spoolway-types\` and commit what it writes" >&2; exit 1; }
+# shellcheck source=tracker.sh
+. "$here/tracker.sh"
 
 REPORT_REPO=
 REPORT_LABEL=run-report
@@ -90,6 +93,27 @@ moves_into() {
       line = $0; gsub(/[ \t"\047]/, "", line)
       at = index(line, to)
       if (at > 0) total[map] += substr(line, at + length(to))
+    }
+    END { print (total["steps"] > total["rounds"] ? total["steps"] : total["rounds"]) + 0 }
+  ' "$1"
+}
+
+# moves_out_of <file> <step>: how many times the task moved out of <step>, the larger of the sums
+# over the `steps:` and the `rounds:` maps' `<step>->*` keys; 0 when there are none. A move out of
+# `blocked` is a resumed block: some frontmatter records the moves out alone and never the move
+# into `blocked`, so a count that reads only `->blocked` misses every one of them.
+moves_out_of() {
+  awk -v from="$2->" '
+    NR == 1 { if ($0 !~ /^---[ \t\r]*$/) exit; next }
+    /^---[ \t\r]*$/ { exit }
+    /^[^ \t]/ { map = (index($0, "steps:") == 1) ? "steps" : (index($0, "rounds:") == 1) ? "rounds" : ""; next }
+    map != "" {
+      line = $0; gsub(/[ \t"\047]/, "", line)
+      if (index(line, from) == 1) {
+        value = substr(line, length(from) + 1)
+        sub(/^[^:]*:/, "", value)
+        total[map] += value
+      }
     }
     END { print (total["steps"] > total["rounds"] ? total["steps"] : total["rounds"]) + 0 }
   ' "$1"
@@ -166,12 +190,15 @@ signals() {
     mine=$(jq -c --arg run "$run" '[.rows[] | select(.run == $run)][0] // empty' "$ledger")
   fi
 
-  # 1. The task touched `blocked`: the largest of three counts of the same thing. A lane of this
+  # 1. The task touched `blocked`: the largest of four counts of the same thing. A lane of this
   #    run ended blocked (the ledger's BLOCKS), the task file counts an arrival at `blocked`, or
-  #    it counts moves into `blocked` in its `steps:` or `rounds:` map (`implement->blocked: 1`).
+  #    it counts the moves into `blocked` (`implement->blocked: 1`, a fresh block) or out of it
+  #    (`blocked->ci: 1`, a resumed one) in its `steps:` or `rounds:` map. Counting both directions
+  #    matters because some frontmatter records the moves out alone and none into it.
   local touched=0 count
   [ -n "$mine" ] && touched=$(jq -r '.blocks // 0' <<< "$mine")
-  for count in "$(frontmatter_map_value "$task_file" arrivals blocked)" "$(moves_into "$task_file" blocked)"; do
+  for count in "$(frontmatter_map_value "$task_file" arrivals blocked)" \
+    "$(moves_into "$task_file" blocked)" "$(moves_out_of "$task_file" blocked)"; do
     if above "${count:-0}" "$touched"; then touched=$count; fi
   done
   if at_least "$touched" "$blocks"; then row "task touched \`blocked\`" "$touched" "≥ $blocks" yes
@@ -189,11 +216,13 @@ signals() {
   elif at_least "$arrived" "$arrivals"; then row "arrivals at \`implement\`" "$arrived" "≥ $arrivals" yes
   else row "arrivals at \`implement\`" "$arrived" "≥ $arrivals" no; fi
 
-  # 3. A check failed for an environment reason: `ENVIRONMENT:` lines in the checks step's log.
+  # 3. A check failed for an environment reason: `ENVIRONMENT:` lines in any command step's log of
+  #    this task, not only the checks step's. The dispatcher writes one `<task> · <step>.log` per
+  #    command step into `commands/`.
   local env_lines=0 log
   while IFS= read -r log; do
     env_lines=$((env_lines + $(grep -c '^ENVIRONMENT:' "$log" || true)))
-  done < <(find "$home" -maxdepth 3 -type f -name "$task · checks.log" 2>/dev/null)
+  done < <(find "$home/commands" -maxdepth 1 -type f -name "$task · *.log" 2>/dev/null)
   if at_least "$env_lines" "$environment"; then row "\`ENVIRONMENT:\` check failures" "$env_lines" "≥ $environment" yes
   else row "\`ENVIRONMENT:\` check failures" "$env_lines" "≥ $environment" no; fi
 
@@ -222,13 +251,23 @@ signals() {
     else row "$what" "$cost, median $median over $prior" "$bar" no; fi
   fi
 
-  # 5. `spoolway doctor` reports a problem. Its notes are standing remarks, not problems.
-  local problems
-  #    It exits non-zero exactly when it has one to report, so its exit code is not read.
-  if problems=$( { spoolway -C "$repo" doctor --json 2>/dev/null || true; } \
-    | jq -ers 'map(select(type == "object" and has("problems")))[0].problems | numbers'); then
+  # 5. `spoolway doctor` reports a problem. Its notes are standing remarks, not problems: the
+  #    signal counts the failures and names each one, so the report says what to fix. The doctor
+  #    exits non-zero exactly when it has one to report, so its exit code is not read.
+  local problems doctor_json
+  local -a doctor_problems=()
+  if doctor_json=$( { spoolway -C "$repo" doctor --json 2>/dev/null || true; } \
+    | jq -ercs 'map(select(type == "object" and has("problems")))[0] // empty'); then
+    problems=$(jq -r '.problems' <<< "$doctor_json")
     if at_least "$problems" "$doctor"; then row "\`spoolway doctor\` problems" "$problems" "≥ $doctor" yes
     else row "\`spoolway doctor\` problems" "$problems" "≥ $doctor" no; fi
+    #    `kind: fail` is a problem; `kind: note` is a standing remark, named by neither the count
+    #    nor the list. One line per problem: `<label>: <why>`, as the text report prints it, with
+    #    the `why`'s own newlines folded to spaces so a problem stays one line.
+    mapfile -t doctor_problems < <(jq -r '.rows[]? | select(.kind == "fail") | "\(.label): \(.why | gsub("\\s+"; " "))"' <<< "$doctor_json")
+    for problem in ${doctor_problems[@]+"${doctor_problems[@]}"}; do
+      echo "signals: spoolway doctor problem: $problem"
+    done
   else
     row "\`spoolway doctor\` problems" "doctor could not be read" "≥ $doctor" unread
   fi
@@ -265,6 +304,14 @@ signals() {
     echo "|---|---|---|---|"
     cat "$rows"
     echo
+    if [ "${#doctor_problems[@]}" -gt 0 ]; then
+      echo "## Doctor problems"
+      echo
+      for problem in "${doctor_problems[@]}"; do
+        echo "- $problem"
+      done
+      echo
+    fi
     awk '/^## Status Log/ { on = 1 } on && /^## / && !/^## Status Log/ { exit } on' "$task_file"
   } > "$verdict"
   rm -f "$rows" "$ledger"
@@ -302,10 +349,11 @@ file_report() {
   fi
 
   local existing
-  if ! existing=$(gh issue list --repo "$REPORT_REPO" --label "$REPORT_LABEL" --state all --search "\"$run\" in:body" --json url --jq '.[0].url // empty' 2>&1); then
-    echo "REFUSED: could not read $REPORT_REPO to check for an earlier report: $existing" >&2
+  if ! tracker_find_by_body "$REPORT_REPO" "$REPORT_LABEL" "$run"; then
+    echo "REFUSED: could not read $REPORT_REPO to check for an earlier report: $tracker_error" >&2
     exit 2
   fi
+  existing=$tracker_url
   if [ -n "$existing" ]; then
     mkdir -p "$scratch"
     echo "$existing" > "$filed"
@@ -315,7 +363,7 @@ file_report() {
 
   mkdir -p "$scratch"
   local body="$scratch/run-report.body.md"
-  local labels=(--label "$REPORT_LABEL")
+  local labels=("$REPORT_LABEL")
   if [ -f "$verdict" ]; then
     cp "$verdict" "$body"
   else
@@ -328,15 +376,18 @@ file_report() {
     } > "$body"
   fi
   if [ -n "$urgent" ]; then
-    labels+=(--label "$URGENT_LABEL")
+    labels+=("$URGENT_LABEL")
     printf '\n## Urgent finding\n\nA lane'\''s judgment, not a measured signal.\n\n%s\n' "$urgent" >> "$body"
   fi
 
   local url
-  if ! url=$(gh issue create --repo "$REPORT_REPO" --title "run report: $pipeline · $task · $run" "${labels[@]}" --body-file "$body" 2>&1); then
-    echo "REFUSED: $REPORT_REPO did not take the report: $url" >&2
+  # A provider that can key a create by this marker does not open two reports for a run. The marker is not the bare run id:
+  # other items of the run (the next digest) name it too, and would be taken for the report.
+  if ! tracker_create_item "$REPORT_REPO" "run report: $pipeline · $task · $run" "$body" "spoolway-run-report: $run" "${labels[@]}"; then
+    echo "REFUSED: $REPORT_REPO did not take the report: $tracker_error" >&2
     exit 2
   fi
+  url=$tracker_url
   echo "$url" > "$filed"
   echo "run-report: filed $url"
 }
