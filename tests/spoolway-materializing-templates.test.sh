@@ -30,7 +30,7 @@ done
 c="$work/consumer"
 home="$work/home"
 mkdir -p "$c/scripts/spoolway" "$c/.spoolway" "$home/queue" "$home/scratch/m1" "$work/bin"
-cp "$repo/claude-plugin/spoolway/types/scripts/spoolway/lib.sh" "$c/scripts/spoolway/"
+cp "$repo/claude-plugin/spoolway/types/scripts/spoolway/lib.sh" "$repo/claude-plugin/spoolway/types/scripts/spoolway/applies.sh" "$c/scripts/spoolway/"
 cp -p "$types_scripts"/materializing-*.sh "$c/scripts/spoolway/"
 printf '#!/bin/sh\necho "handover.sh ran"\n' > "$c/scripts/spoolway/handover.sh"
 printf '#!/bin/sh\necho "pins.sh $*"\n' > "$c/scripts/spoolway/pins.sh"

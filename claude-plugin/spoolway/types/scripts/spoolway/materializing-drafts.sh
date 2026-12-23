@@ -74,8 +74,8 @@ if [ -z "$task_file" ] || [ ! -f "$task_file" ]; then
   echo "drafts: SPOOLWAY_TASK_FILE names no task file" >&2
   exit 64
 fi
-if step_skipped "$task_file" drafts || step_skipped "$task_file" tickets; then
-  echo "drafts: tickets is named in skip_steps, passing at once"
+if ! reason=$("$here/applies.sh" drafts "$task_file") || ! reason=$("$here/applies.sh" tickets "$task_file"); then
+  echo "drafts: $reason, passing at once"
   exit 0
 fi
 

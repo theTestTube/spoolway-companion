@@ -65,8 +65,8 @@ esac
 if [ -n "$preview" ]; then own_step document preview; else own_step gates; fi
 
 task_file=${SPOOLWAY_TASK_FILE:-}
-if step_skipped "$task_file" gates; then
-  echo "gates: named in skip_steps, passing at once"
+if ! reason=$("$here/applies.sh" gates "$task_file"); then
+  echo "gates: $reason, passing at once"
   exit 0
 fi
 

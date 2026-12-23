@@ -94,7 +94,7 @@ run() { (cd "$work" && "$@") > "$work/out" 2> "$work/err" < /dev/null; rc=$?; }
 # --- lib.sh: issue_url, issue_repo and run_report_repo, with nothing else sourced ---------------
 
 mkdir -p "$work/libonly"
-cp "$shipped/lib.sh" "$work/libonly/"
+cp "$shipped/lib.sh" "$shipped/applies.sh" "$work/libonly/"
 libcall() { (cd "$work" && bash -c ". '$work/libonly/lib.sh'; $*") > "$work/out" 2> "$work/err" < /dev/null; rc=$?; }
 
 reset_state
@@ -464,7 +464,7 @@ merge_setup() {
   git -C "$app" remote add origin "$root/app.git"
   git -C "$app" push -q origin develop
   mkdir -p "$app/scripts/spoolway" "$home/queue" "$home/archive" "$scratch"
-  cp "$shipped/merge.sh" "$shipped/lib.sh" "$shipped/tracker.sh" "$shipped/pins.sh" "$app/scripts/spoolway/"
+  cp "$shipped/merge.sh" "$shipped/lib.sh" "$shipped/applies.sh" "$shipped/tracker.sh" "$shipped/pins.sh" "$app/scripts/spoolway/"
   printf 'org/app' > "$app/.repo"
   git -C "$app" checkout -q -b task/t1
   printf 'change\n' >> "$app/file.txt" && git -C "$app" commit -qam "feat: the change"
@@ -832,7 +832,7 @@ check "findings, run-report: gh was never asked an issue route" 'no_gh_issue' "$
 mc=$work/mc
 mhome=$work/mhome
 mkdir -p "$mc/scripts/spoolway" "$mc/.spoolway" "$mhome/queue" "$mhome/scratch/m1"
-cp "$shipped/lib.sh" "$mc/scripts/spoolway/"
+cp "$shipped/lib.sh" "$shipped/applies.sh" "$mc/scripts/spoolway/"
 cp -p "$shipped"/materializing-bind.sh "$shipped"/materializing-backing.sh "$shipped"/materializing-drafts.sh "$mc/scripts/spoolway/"
 echo code > "$mc/src.txt"
 git -C "$mc" init -q -b develop
