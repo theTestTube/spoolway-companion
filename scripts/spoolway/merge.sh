@@ -360,18 +360,17 @@ done
 
 # --- The tickets: read before anything merges, closed after ------------------------------------
 
-issue_number() { printf '%s\n' "$1" | sed -E 's#^https://github\.com/[^/]+/[^/]+/issues/([0-9]+)$#\1#'; }
-
 # closing_pr <ticket>: the pull request among all of them whose closing references hold the ticket,
-# as its URL, or nothing.
+# as its URL, or nothing. A pull request's closing references name issues of its own code host, so
+# a ticket the tracker module does not place there (another tracker's item) has none.
 closing_pr() {
   local ticket=$1 url want refs
-  want="$(issue_repo "$ticket")#$(issue_number "$ticket")"
+  want=$(tracker_code_host_ref "$ticket") || return 0
   for url in "${all_prs[@]}"; do
     [ -n "$url" ] || continue
     refs=$(gh pr view "$url" --json closingIssuesReferences \
       --jq '.closingIssuesReferences[]? | if (.repository.nameWithOwner // "") == "" then "#\(.number)" else "\(.repository.nameWithOwner)#\(.number)" end' 2> /dev/null || true)
-    if printf '%s\n' "$refs" | grep -qxF "$want" || printf '%s\n' "$refs" | grep -qxF "#$(issue_number "$ticket")"; then
+    if printf '%s\n' "$refs" | grep -qxF "$want" || printf '%s\n' "$refs" | grep -qxF "#${want##*#}"; then
       echo "$url"; return
     fi
   done
@@ -397,31 +396,39 @@ acceptance_unticked() {
 # `issue_state`, `issue_labels`, `issue_body` and `must_stay` set (1 when the ticket is never
 # closed here: `close_on_merge: false`, a map, `ready-for-human`, or a spec, an issue that has
 # sub-issues, which `materializing-tickets` links under it); `ticket` is empty when the task names
-# none. It is called plain, never as an `if` or `||` condition, so that `set -e` still aborts it. A value that is no issue URL, an unreadable ticket and an unreadable sub-issue
-# list block.
+# none. It is called plain, never as an `if` or `||` condition, so that `set -e` still aborts it. A
+# value that is no issue URL (for the tracker in use: a GitHub issue, or what the provider's
+# `parse-ref` takes for an item), an unreadable ticket and a sub-issue count that is unreadable or
+# not a number block.
 ticket_read() {
-  local file=$1 info subs repo
+  local file=$1 info subs
   ticket_task=$(frontmatter_value "$file" id)
   ticket=$(frontmatter_value "$file" ticket)
   [ -n "$ticket" ] || return 0
+  tracker_error=
   if ! issue_url "$ticket"; then
+    case $tracker_error in
+      ENVIRONMENT:*) environment "${tracker_error#ENVIRONMENT: }" ;;
+      ?*) refuse "could not check the ticket \`$ticket\` of the task \`$ticket_task\`: $tracker_error" ;;
+    esac
     refuse "the task \`$ticket_task\` names its ticket as \`$ticket\`, which is not a full issue URL; nothing can be closed"
   fi
-  if ! info=$(gh issue view "$ticket" --json state,labels,body 2> /dev/null); then
-    refuse "could not read the ticket $ticket of the task \`$ticket_task\`"
+  if ! tracker_read_thread "$ticket" state,labels,body; then
+    refuse "could not read the ticket $ticket of the task \`$ticket_task\`${tracker_error:+: $tracker_error}"
   fi
+  info=$tracker_doc
   issue_state=$(printf '%s' "$info" | jq -r '.state // empty')
   issue_labels=$(printf '%s' "$info" | jq -r '.labels[]?.name // empty')
   issue_body=$(printf '%s' "$info" | jq -r '.body // ""')
 
   must_stay=0
   [ "$(frontmatter_value "$file" close_on_merge)" = false ] && must_stay=1
-  if printf '%s\n' "$issue_labels" | grep -qxF wayfinder:map; then must_stay=1; fi
-  if printf '%s\n' "$issue_labels" | grep -qxF ready-for-human; then must_stay=1; fi
-  repo=$(issue_repo "$ticket")
-  if ! subs=$(gh api "repos/$repo/issues/$(issue_number "$ticket")/sub_issues?per_page=1" --jq 'length' 2> /dev/null); then
-    refuse "could not read the sub-issues of the ticket $ticket of the task \`$ticket_task\`; a spec must never be closed, and nothing can tell whether it is one"
+  if printf '%s\n' "$issue_labels" | grep -qixF wayfinder:map; then must_stay=1; fi
+  if printf '%s\n' "$issue_labels" | grep -qixF ready-for-human; then must_stay=1; fi
+  if ! tracker_count_children "$ticket"; then
+    refuse "could not read the sub-issues of the ticket $ticket of the task \`$ticket_task\`; a spec must never be closed, and nothing can tell whether it is one${tracker_error:+ ($tracker_error)}"
   fi
+  subs=$tracker_children
   case $subs in
     "" | *[!0-9]*) refuse "the sub-issues of the ticket $ticket of the task \`$ticket_task\` read as \`$subs\`, not a count" ;;
     0) ;;
@@ -471,16 +478,17 @@ requires_state() {
     return
   fi
   if issue_url "$value"; then
-    state=$(gh issue view "$value" --json state --jq '.state // empty' 2> /dev/null || true)
+    state=
+    if tracker_read_state "$value"; then state=$tracker_item_state; fi
     case $state in
       CLOSED) requires_verdict=clear ;;
       OPEN) requires_verdict=pending requires_detail="\`$value\` is still open, not closed" ;;
-      "") requires_detail="\`$value\` could not be read, and \`requires:\` names an issue that must be closed" ;;
+      "") requires_detail="\`$value\` could not be read, and \`requires:\` names an issue that must be closed${tracker_error:+ ($tracker_error)}" ;;
       *) requires_detail="\`$value\` is $state, not closed, and \`requires:\` names an issue that must be closed" ;;
     esac
     return
   fi
-  requires_detail="\`$value\` in \`requires:\` is not a full pull request or issue URL; nothing can be read from it (write \`https://github.com/<owner>/<repo>/pull/<n>\` or \`.../issues/<n>\`)"
+  requires_detail="\`$value\` in \`requires:\` is not a full pull request or issue URL; nothing can be read from it (write \`https://github.com/<owner>/<repo>/pull/<n>\`, or the URL of an issue of the tracker in use)"
 }
 
 # pin_conflict_only <dir> <base-ref>: succeeds when merging <base-ref> into <dir>'s HEAD conflicts
@@ -684,23 +692,29 @@ close_issue() {
 # is closed `completed` when every issue citing it in an `Origin` list is closed, with the same
 # labels removed as the ticket and `run-report` kept; with one still open it gets a "partly
 # corrected" comment and stays open. The issues citing a report are the sources of its
-# `cross-referenced` timeline events, read live in whatever repository they live; one that cannot be
-# read counts as open. A report that cannot be read, or that is not labelled `run-report`, is left
-# alone. A report that cannot be closed blocks, naming it.
+# `cross-referenced` timeline events, read live in whatever repository they live (a provider's own
+# record of references, when one is set); one that cannot be read counts as open, and so does every
+# one when the references cannot be read at all, which a provider that has not verified its citation
+# discovery never can: nothing is closed on that. A report that cannot be read, or that is not
+# labelled `run-report`, is left alone. A report that cannot be closed blocks, naming it. The
+# "partly corrected" comment is posted once: found by its text on GitHub, by a marker line it carries
+# with a provider, which does not promise a comment reads back equal.
 close_run_reports() {
-  local ticket=$1 info report rinfo sources src sstate state rlabel comment rc
-  local reports citing open_targets closed_text open_text
-  if ! info=$(gh issue view "$ticket" --json body,comments 2> /dev/null); then
-    refuse "$ticket was closed, but its Origin lists could not be read, so its run reports were not closed"
+  local ticket=$1 info report rinfo sources src sstate state rlabel comment rc marker record
+  local reports citing open_targets closed_text open_text cite_err
+  if ! tracker_read_thread "$ticket" body,comments; then
+    refuse "$ticket was closed, but its Origin lists could not be read, so its run reports were not closed${tracker_error:+: $tracker_error}"
   fi
+  info=$tracker_doc
   reports=$(printf '%s' "$info" | tracker_origin_urls | sort -u)
   for report in $reports; do
     [ "$report" != "$ticket" ] || continue
-    if ! rinfo=$(gh issue view "$report" --json state,labels,body,comments 2> /dev/null); then
+    if ! tracker_read_thread "$report" state,labels,body,comments; then
       echo "merge: $report, cited by the Origin of $ticket, could not be read; left alone"
       continue
     fi
-    if ! printf '%s' "$rinfo" | jq -e 'any(.labels[]?; .name == "run-report")' > /dev/null 2>&1; then
+    rinfo=$tracker_doc
+    if ! printf '%s' "$rinfo" | jq -e 'any(.labels[]?; (.name | ascii_downcase) == "run-report")' > /dev/null 2>&1; then
       echo "merge: $report is not labelled run-report; left alone"
       continue
     fi
@@ -713,8 +727,13 @@ close_run_reports() {
 
     citing=("$ticket") open_targets=()
     rc=0
-    sources=$(tracker_citers "$report" 2> /dev/null) || rc=$?
-    [ "$rc" != 2 ] || open_targets+=("its cross-references (could not be read)")
+    cite_err=$(mktemp)
+    sources=$(tracker_citers "$report" 2> "$cite_err") || rc=$?
+    if [ "$rc" = 2 ]; then
+      open_targets+=("its cross-references (could not be read)")
+      echo "merge: the cross-references of the run report $report were not read, so it is not closed: $(head -n 1 "$cite_err")"
+    fi
+    rm -f "$cite_err"
     while IFS=$'\t' read -r sstate src _; do
       [ -n "$src" ] && [ "$src" != "$ticket" ] || continue
       case $sstate in
@@ -727,13 +746,17 @@ close_run_reports() {
     if [ "${#open_targets[@]}" -gt 0 ]; then
       open_text=$(printf '%s, ' "${open_targets[@]}")
       comment="**spoolway:** partly corrected by $ticket; still open on ${open_text%, }."
-      if printf '%s' "$rinfo" | jq -e --arg c "$comment" 'any(.comments[]?; .body == $c)' > /dev/null 2>&1; then
-        echo "merge: run report $report already carries the partly-corrected comment for $ticket"
-        continue
-      fi
-      gh issue comment "$report" --body "$comment" > /dev/null \
-        || refuse "$ticket was closed, but the run report $report could not take its partly-corrected comment"
-      echo "merge: left run report $report open: $comment"
+      marker="<!-- spoolway-partly-corrected: $ticket -->"
+      # The step's own record of the comment, for a provider that does not keep markers.
+      record=$(task_scratch "$task_file" 2> /dev/null || true)
+      [ -z "$record" ] || record=$record/partly-corrected.$(printf '%s %s' "$report" "$ticket" | cksum | cut -d' ' -f1)
+      rc=0
+      tracker_comment_once "$report" "$rinfo" "$comment" "$marker" "$record" || rc=$?
+      case $rc in
+        0) echo "merge: left run report $report open: $comment" ;;
+        1) echo "merge: run report $report already carries the partly-corrected comment for $ticket" ;;
+        *) refuse "$ticket was closed, but the run report $report could not take its partly-corrected comment${tracker_error:+: $tracker_error}" ;;
+      esac
       continue
     fi
 
@@ -761,11 +784,16 @@ for file in "${chain_files[@]}"; do
     continue
   fi
 
-  if [ -n "$project_repo" ] && [ "$project_repo" = "$(issue_repo "$ticket")" ]; then
+  # The closing workflow is the code host's: it acts on an issue of the repository the pull
+  # requests are in, so a ticket the tracker module does not place there is waited for never, and
+  # `project_repo`, a code repository, is never compared with a tracker's container.
+  ticket_home=$(tracker_code_host_ref "$ticket" || true)
+  ticket_home=${ticket_home%#*}
+  if [ -n "$project_repo" ] && [ "$project_repo" = "$ticket_home" ]; then
     started=$SECONDS
     while [ "$issue_state" = OPEN ] && [ $((SECONDS - started)) -lt "$issue_wait_seconds" ]; do
       sleep "$issue_poll_seconds"
-      issue_state=$(gh issue view "$ticket" --json state --jq '.state // empty' 2> /dev/null || echo OPEN)
+      if tracker_read_state "$ticket"; then issue_state=$tracker_item_state; else issue_state=OPEN; fi
     done
   fi
   if [ "$issue_state" = CLOSED ]; then
