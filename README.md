@@ -28,6 +28,9 @@ The project's vocabulary is in [GLOSSARY.md](GLOSSARY.md).
     chart per label with the open issues carrying it across those repositories, read-only.
   - `skills/worktree-prune/` (`/spoolway-companion:worktree-prune`) audits the workspace
     manager's linked worktrees and classes each one, read-only.
+  - `skills/spoolway-model-sync/` (`/spoolway-companion:spoolway-model-sync --model opus --target 5.6`)
+    moves a model family to another version in the types, then drafts the task that takes it in each
+    consumer named by `--instances`.
   - `hooks/pin-drift` warns when the installed plugin is not the revision the consumer's
     `.spoolway/plugin.lock` records.
   - `spoolway/types/` is the one definition of the pipeline types.
@@ -267,6 +270,15 @@ It reads spoolway's formats from the binary and needs `bash`, `jq`, `git` and `s
 `tests/spoolway-repair.test.sh` replays it offline on a fixture of the 2026-10-07 incident task and
 on two synthetic tasks written as the Developing task template writes them
 (`tests/fixtures/spoolway-repair/`), under a stub `spoolway` and `gh`.
+
+**`/spoolway-companion:spoolway-model-sync --model <family> --target <version> [--source <version>]
+[--instances <name|path>,...] [--sync-running]`**, which only a person can start, moves a model
+family up or down in the types, in one pull request, and drafts one Developing task per named
+consumer to take it, queued once the pull request has merged and the install carries it. With
+`--sync-running` it also proposes the overrides that move the unfinished tasks before the take. Its
+mechanical half, `skills/spoolway-model-sync/model-sync.sh`, has three subcommands: `apply` writes in
+the companion's checkout, `instance` and `running` only read a consumer. It needs `bash`, `git`, and
+`jq` and `spoolway` for `running`. `tests/spoolway-model-sync.test.sh` drives it offline.
 
 ## Pipeline types
 
