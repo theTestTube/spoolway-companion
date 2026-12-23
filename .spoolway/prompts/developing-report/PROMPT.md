@@ -75,7 +75,7 @@ for help.
 - Never ask a question and never use AskUserQuestion: nobody is at the pane.
 - Never edit a file in the repository: the pull request is already open, and anything new would
   not reach it.
-- Never open an issue any other way: no `gh issue create`, no other repository, no second report.
+- Never open an issue any other way: no direct creation of an issue, no other repository, no second report.
   The command above opens the only issue this step may, and it decides whether there is one.
 - Never contact another session: no SendMessage, no ListAgents, no herdr or tmux command, no
   other lane's pane.

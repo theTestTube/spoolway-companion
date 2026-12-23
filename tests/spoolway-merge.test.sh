@@ -150,7 +150,7 @@ setup() {
   app="$root/app" home="$root/home" task="$root/home/queue/t1.md" scratch="$root/home/scratch/t1"
   new_repo "$app"
   mkdir -p "$app/scripts/spoolway" "$home/queue" "$home/archive" "$scratch" "$app/.spoolway"
-  cp "$shipped/merge.sh" "$shipped/lib.sh" "$shipped/tracker.sh" "$shipped/pins.sh" "$app/scripts/spoolway/"
+  cp "$shipped/merge.sh" "$shipped/lib.sh" "$shipped/applies.sh" "$shipped/tracker.sh" "$shipped/pins.sh" "$app/scripts/spoolway/"
   printf 'EXTRA_WORKTREE_ROOT=%s/wt\n' "$root" > "$app/.spoolway/companion.env"
   printf 'o/app' > "$app/.repo"
   git -C "$app" add -A
@@ -974,7 +974,7 @@ check "neither merge.sh nor feeding-back.sh lists the queue-state labels of its 
 
 # --- 12. The pipeline: merge after dod and before signals, repin behind it ---------------------
 
-for pair in "developing 1.12" "developing-sonnet-review 1.5" "developing-pi 2.4"; do
+for pair in "developing 1.13" "developing-sonnet-review 1.6" "developing-pi 2.4"; do
   set -- $pair; pip=$1; want=$2
   f="$exit_repo/claude-plugin/spoolway/types/setup/pipelines/$pip.yml"
   check "$pip carries version $want" 'grep -qxF "version: \"$want\"" "$f"' "$(grep '^version:' "$f")"

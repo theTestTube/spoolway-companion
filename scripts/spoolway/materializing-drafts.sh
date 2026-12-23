@@ -19,7 +19,7 @@
 #   - a ticket in this project's repository has a draft. `draft: none` is only for a ticket of
 #     another project, whose queue is not this one: a person drafts that task there. This
 #     project's repository is `MATERIALIZING_REPO` in `.spoolway/companion.env`, else the run's
-#     own repository as `gh` reads it;
+#     own repository as the tracker module resolves it (`gh` reads it, a provider says it);
 #   - each draft is bound to its ticket by `ticket:` (the full URL), runs on the consumer's
 #     `DEVELOPING_PIPELINE` (default `developing`), sets `base:`, has a Conventional Commits
 #     title, carries no `close_on_merge` (that key is for a spec, and a ticket closes when its
@@ -57,9 +57,9 @@ own_step drafts
 
 PROJECT_REPO=$(companion_env MATERIALIZING_REPO)
 if [ -z "$PROJECT_REPO" ]; then
-  PROJECT_REPO=$(cd "${SPOOLWAY_REPO:-$root}" && gh repo view --json nameWithOwner --jq .nameWithOwner 2> /dev/null) || PROJECT_REPO=
+  PROJECT_REPO=$(tracker_resolve_container "${SPOOLWAY_REPO:-$root}" 2> /dev/null) || PROJECT_REPO=
 fi
-[ -n "$PROJECT_REPO" ] || { echo "ENVIRONMENT: drafts: MATERIALIZING_REPO is unset and gh cannot tell this run's repository" >&2; exit 1; }
+[ -n "$PROJECT_REPO" ] || { echo "ENVIRONMENT: drafts: MATERIALIZING_REPO is unset and the tracker cannot tell this run's repository" >&2; exit 1; }
 
 # The consumer's own name for the Developing pipeline this project runs. A consumer that takes
 # the `developing-pi` variant of `developing.yml` sets `DEVELOPING_PIPELINE=developing-pi` in
@@ -68,7 +68,7 @@ DEVELOPING_PIPELINE=$(companion_env DEVELOPING_PIPELINE developing)
 
 # How this repository is named in a `repos` list, for a draft that carries none. The repository's
 # own name by default (`acme/shop` is `shop`); set it to the entry your `repos` lists use.
-OWN_REPO=${PROJECT_REPO##*/}
+OWN_REPO=$(tracker_project_name "$PROJECT_REPO" "${SPOOLWAY_REPO:-$root}")
 task_file=${SPOOLWAY_TASK_FILE:-}
 if [ -z "$task_file" ] || [ ! -f "$task_file" ]; then
   echo "drafts: SPOOLWAY_TASK_FILE names no task file" >&2
@@ -264,7 +264,12 @@ while IFS= read -r line || [ -n "$line" ]; do
   fi
   url=${BASH_REMATCH[1]}; draft=${BASH_REMATCH[2]}
   count=$((count + 1))
-  if ! issue_url "$url"; then problem "tickets.md: \"$url\" is not the full URL of an issue"; continue; fi
+  tracker_error=
+  if ! issue_url "$url"; then
+    # A tracker that cannot answer is the environment's, not a ticket's, fault.
+    [ -z "$tracker_error" ] || { echo "ENVIRONMENT: drafts: ${tracker_error#ENVIRONMENT: }" >&2; exit 1; }
+    problem "tickets.md: \"$url\" is not the full URL of an issue"; continue
+  fi
   if [ "$(lower "$url")" = "$(lower "$spec")" ]; then problem "tickets.md: $url is the spec itself, not a ticket"; continue; fi
   key=$(lower "$url")
   if [ -n "${seen_ticket[$key]:-}" ]; then problem "tickets.md: $url is listed twice"; continue; fi

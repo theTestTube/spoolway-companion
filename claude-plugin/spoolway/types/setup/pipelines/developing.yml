@@ -4,7 +4,7 @@
 # compares like with like. A variant is a separate pipeline file. Run parameters live in the task
 # document, never here.
 
-version: "1.12"
+version: "1.13"
 
 description: >-
   One ticket becomes one pull request, with a pull request in each extra repository the task
@@ -32,7 +32,7 @@ steps:
     description: Build the input issue with the user-invoked implement skill, in this task's worktree; passes at once when the task names the other implementer or skips it.
     agent: claude
     prompt: developing-implement
-    model: claude-sonnet-5-5
+    model: claude-sonnet-5-6
     effort: medium
     skills: mattpocock-skills:implement
     session: true
@@ -43,7 +43,7 @@ steps:
     description: Build a whole spec with the user-invoked implement-spec skill, at most two implementers at once; passes at once when the task names the other implementer or skips it.
     agent: claude
     prompt: developing-implement-spec
-    model: claude-sonnet-5-5
+    model: claude-sonnet-5-6
     effort: medium
     skills: mattpocock-skills:implement-spec
     session: true
@@ -64,7 +64,7 @@ steps:
     description: An Opus review of the diff against the issue and the project's standards; a failing verdict goes back to implement.
     agent: claude
     prompt: developing-review
-    model: claude-opus-5-5
+    model: claude-opus-5-6
     effort: high
     skills: mattpocock-skills:code-review
     on_pass: extra-handover
@@ -128,7 +128,7 @@ steps:
     description: Prove the ticket's acceptance criteria, ask the person to accept them, tick the accepted ones and post the evidence; an unmet or rejected criterion blocks the task.
     agent: claude
     prompt: developing-dod
-    model: claude-sonnet-5-5
+    model: claude-sonnet-5-6
     effort: medium
     slot: false
     on_pass: merge
@@ -192,7 +192,7 @@ steps:
     description: Write the run's retrospective into the task's handoff, and file the run report the signals step called for.
     agent: claude
     prompt: developing-report
-    model: claude-sonnet-5-5
+    model: claude-sonnet-5-6
     effort: medium
     skills: mattpocock-skills:retro
     on_pass: extra-cleanup
@@ -225,6 +225,6 @@ steps:
   - id: blocked
     agent: claude
     prompt: developing-unblock
-    model: claude-opus-5-5
+    model: claude-opus-5-6
     effort: high
     session: true

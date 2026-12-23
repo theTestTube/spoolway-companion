@@ -23,7 +23,7 @@
 # file, to a directory or to nothing; it is never followed, so nothing outside the scratch space is read.
 #
 # The step's own log is still being written while it runs, so it is copied last and not compared.
-# `skip_steps` is not read: every task that reaches `done` passes through here.
+# No skip is read: every task that reaches `done` passes through here.
 #
 # Exit 0 passes the step, an empty or missing scratch space included. A destination that is not
 # git-ignored, a copy that fails or one that differs in size exits 1: the step has no `on_fail`,

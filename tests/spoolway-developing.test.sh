@@ -53,6 +53,7 @@ cp "$repo"/scripts/spoolway/*.sh "$app/scripts/spoolway/"
 # installed lib.sh (a revision behind) predates.
 cp "$repo"/claude-plugin/spoolway/types/scripts/spoolway/pins.sh \
    "$repo"/claude-plugin/spoolway/types/scripts/spoolway/lib.sh \
+   "$repo"/claude-plugin/spoolway/types/scripts/spoolway/applies.sh \
    "$app/scripts/spoolway/"
 cp -r "$repo"/scripts/gates/. "$app/scripts/gates/"
 git -C "$app" init -q -b main

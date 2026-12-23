@@ -157,8 +157,8 @@ signals() {
   done
 
   own_step signals signals
-  if step_skipped "$task_file" signals; then
-    echo "signals: named in skip_steps, passing at once"
+  if ! reason=$("$here/applies.sh" signals "$task_file"); then
+    echo "signals: $reason, passing at once"
     exit 0
   fi
 

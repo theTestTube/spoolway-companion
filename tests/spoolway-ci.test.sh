@@ -21,7 +21,7 @@ check() { if eval "$2"; then pass "$1"; else fail "$1" "${3:-}"; fi; }
 
 app="$work/app"
 mkdir -p "$app/scripts/spoolway" "$work/bin" "$work/state"
-cp "$shipped/ci.sh" "$shipped/lib.sh" "$app/scripts/spoolway/"
+cp "$shipped/ci.sh" "$shipped/lib.sh" "$shipped/applies.sh" "$app/scripts/spoolway/"
 git -C "$app" init -q -b main
 git -C "$app" add -A 2> /dev/null
 git -C "$app" commit -q --allow-empty -m init

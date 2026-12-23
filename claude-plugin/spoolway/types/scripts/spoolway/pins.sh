@@ -104,16 +104,10 @@ PAGES_COMPILE_PATTERN=$(companion_env PAGES_COMPILE_PATTERN '## \[[0-9-]*\] comp
 PAGES_COMMIT_PREFIX=$(companion_env PAGES_COMMIT_PREFIX 'docs(pages):')
 
 if [ "$mode" = pin ]; then
-  for step in pin handover; do
-    if step_skipped "$task_file" "$step"; then
-      echo "pin: \`$step\` is named in skip_steps, passing at once"
-      exit 0
-    fi
-  done
   # A trial arm publishes nothing (`spoolway stack` opens no pull request for it), and a task that
   # changed only its extra repositories was never stacked: neither has a squashed commit to pin to.
-  if [ -n "$task_file" ] && [ -f "$task_file" ] && frontmatter_has_key "$task_file" trial; then
-    echo "pin: a trial arm has no pull request, passing at once"
+  if ! reason=$("$here/applies.sh" pin "$task_file"); then
+    echo "pin: $reason, passing at once"
     exit 0
   fi
   if [ -n "$task_file" ] && [ -f "$task_file" ] && task_unchanged "$root" "$task_file"; then
