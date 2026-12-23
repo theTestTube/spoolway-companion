@@ -37,7 +37,7 @@ step_value() {
 check "the steps are intake, architecture, route, counts, rotate, signals, report, collect, in order" \
   '[ "$(grep -E "^  - id: " "$p" | awk "{print \$3}" | tr "\n" " ")" = "intake architecture route counts rotate signals report collect " ]'
 for s in intake architecture route report; do
-  check "$s runs on Opus" '[ "$(step_value $s model)" = claude-opus-5-5 ]'
+  check "$s runs on Opus" '[ "$(step_value $s model)" = claude-opus-5-6 ]'
   check "$s runs the prompt feeding-back-$s" '[ "$(step_value $s prompt)" = "feeding-back-$s" ]'
   check "the prompt feeding-back-$s exists" '[ -s "$types/prompts/feeding-back-$s/PROMPT.md" ]'
 done

@@ -52,9 +52,9 @@ check "resolve mode (skip_steps: [chart, spec, artifact]) runs recall, resolve, 
 check "spec mode (skip_steps: [recall, chart, resolve]) runs spec, report, artifact, collect" \
   '[ "$(mode_steps "recall chart resolve")" = "spec report artifact collect " ]'
 check "recall runs on Haiku" '[ "$(step_value recall model)" = claude-haiku-5-5 ]'
-check "spec runs on Sonnet" '[ "$(step_value spec model)" = claude-sonnet-5-5 ]'
+check "spec runs on Sonnet" '[ "$(step_value spec model)" = claude-sonnet-5-6 ]'
 for s in chart resolve report; do
-  check "$s runs on Opus" '[ "$(step_value $s model)" = claude-opus-5-5 ]'
+  check "$s runs on Opus" '[ "$(step_value $s model)" = claude-opus-5-6 ]'
 done
 for s in recall chart resolve spec report; do
   check "$s runs the prompt architecting-$s" '[ "$(step_value $s prompt)" = "architecting-$s" ]'
@@ -68,7 +68,7 @@ check "effort is high on report" '[ "$(step_value report effort)" = high ]'
 check "the report description names no threshold and makes the urgent finding the only run report" \
   'd="$(step_value report description)"; ! grep -qi threshold <<<"$d" && grep -q "urgent finding" <<<"$d" && grep -q "only run report" <<<"$d"'
 check "artifact runs Sonnet at high effort, the prompt architecting-artifact, between report and collect" \
-  '[ "$(step_value artifact model)" = claude-sonnet-5-5 ] && [ "$(step_value artifact effort)" = high ] && [ "$(step_value artifact prompt)" = architecting-artifact ] && [ "$(step_value report on_pass)" = artifact ] && [ "$(step_value artifact on_pass)" = collect ] && [ -s "$types/prompts/architecting-artifact/PROMPT.md" ]'
+  '[ "$(step_value artifact model)" = claude-sonnet-5-6 ] && [ "$(step_value artifact effort)" = high ] && [ "$(step_value artifact prompt)" = architecting-artifact ] && [ "$(step_value report on_pass)" = artifact ] && [ "$(step_value artifact on_pass)" = collect ] && [ -s "$types/prompts/architecting-artifact/PROMPT.md" ]'
 check "chart and resolve run wayfinder and spec runs to-spec and report runs retro" \
   '[ "$(step_value chart skills)" = mattpocock-skills:wayfinder ] && [ "$(step_value resolve skills)" = mattpocock-skills:wayfinder ] && [ "$(step_value spec skills)" = mattpocock-skills:to-spec ] && [ "$(step_value report skills)" = mattpocock-skills:retro ]'
 check "there is no handover or pin step, so no pull request" '! grep -qE "^  - id: (handover|pin)" "$p"'

@@ -44,8 +44,9 @@ config="$work/config"
 make_plugin() {
   rm -rf "$plugin"
   mkdir -p "$plugin/spoolway/types/setup/pipelines" "$plugin/spoolway/types/setup/prompts/impl" \
-    "$plugin/spoolway/types/setup/templates/tasks" "$plugin/spoolway/types/scripts/spoolway" "$config/plugins"
+    "$plugin/spoolway/types/setup/templates/tasks" "$plugin/spoolway/types/scripts/spoolway" "$plugin/.claude-plugin" "$config/plugins"
   cp "$real/types.sh" "$plugin/spoolway/types.sh"
+  printf '{"name":"spoolway-companion","version":"9.9.9"}\n' > "$plugin/.claude-plugin/plugin.json"
   local t="$plugin/spoolway/types"
   printf 'version: "1.0"\nsteps: []\n' > "$t/setup/pipelines/dev.yml"
   printf 'Build it.\n' > "$t/setup/prompts/impl/PROMPT.md"
@@ -131,6 +132,8 @@ check "the consumer's own scripts and config are left alone" \
   '[ -z "$(git -C "$c" status --porcelain -- .spoolway/config.toml scripts/spoolway/checks.sh .claude)" ]'
 check "the lock names the plugin and the installed revision" \
   'grep -qx "plugin spoolway-companion" "$c/.spoolway/plugin.lock" && grep -qx "revision $REV" "$c/.spoolway/plugin.lock"'
+check "the lock records the plugin's version beside the revision, for pin-verdict to order by" \
+  'grep -qx "version 9.9.9" "$c/.spoolway/plugin.lock"'
 check "the lock lists every path with its hash, as the manifest does" \
   '[ "$(grep -E "^[0-9]{6} " "$c/.spoolway/plugin.lock")" = "$(cat "$plugin/spoolway/types.manifest")" ]'
 

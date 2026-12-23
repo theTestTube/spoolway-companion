@@ -28,8 +28,11 @@ The project's vocabulary is in [GLOSSARY.md](GLOSSARY.md).
     chart per label with the open issues carrying it across those repositories, read-only.
   - `skills/worktree-prune/` (`/spoolway-companion:worktree-prune`) audits the workspace
     manager's linked worktrees and classes each one, read-only.
-  - `hooks/pin-drift` warns when the installed plugin is not the revision the consumer's
-    `.spoolway/plugin.lock` records.
+  - `skills/spoolway-model-sync/` (`/spoolway-companion:spoolway-model-sync --model opus --target 5.6`)
+    moves a model family to another version in the types, then drafts the task that takes it in each
+    consumer named by `--instances`.
+  - `hooks/pin-drift` asks the pin-verdict module whether the installed plugin matches, is newer
+    than or is older than the version the consumer's `.spoolway/plugin.lock` records.
   - `spoolway/types/` is the one definition of the pipeline types.
   - `templates/` holds files a consumer copies once and owns from then on, laid out like the
     consumer with `setup/` for `.spoolway/`, `github/` for `.github/` and `claude/` for `.claude/`: the `github.sh`
@@ -139,7 +142,7 @@ implements in [docs/tracker-slot.md](docs/tracker-slot.md); the setup skill in
 | `PAGES_GATE` | `pins.sh` | the command that emits the drift record contract (default `scripts/spoolway/stale-pages.sh`); a repo with no wiki names `scripts/spoolway/stale-pages-stub.sh` |
 | `PAGES_LOG`, `PAGES_COMPILE_PATTERN` | `pins.sh` | the log a page compile writes, and the pattern of its entry; no log means no check that a page was compiled, not edited by hand |
 | `PAGES_COMMIT_PREFIX` | `pins.sh` | the subject prefix of the pin commit |
-| `PIN_DRIFT_PROTECTED` | `hooks/pin-drift` | the path writes are denied under while the install differs from the lock; unset means no denial |
+| `PIN_DRIFT_PROTECTED` | `hooks/pin-drift` | the path writes are denied under while the install is older than the lock or cannot be ordered; unset means no denial |
 | `RUN_REPORT_REPO` | `run-report.sh` | where run reports are filed; unset means the run's own repository |
 | `FINDINGS_REPO` | `findings.sh` | where the weekly digest lives; unset means the run's own repository |
 | `MATERIALIZING_REPO` | `/spoolway-companion:setup` only | the repository of Materializing's specs; the prompts read it from `docs/agents/projects.md`, where setup writes it too |
@@ -166,42 +169,40 @@ lane worktree, keeps any value already set, and never blocks the session. The sa
 as `scripts/spoolway/lane-env.sh` for a prompt or a script to source. Run the tests with
 `tests/spoolway-lane-env.test.sh` (needs `bash`, `git` and `jq`).
 
-`claude-plugin/hooks/pin-drift` compares the installed commit of `spoolway-companion`
-(`gitCommitSha` of its user-scope record in `$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json`)
-with the `revision` in the project's `.spoolway/plugin.lock`. It reads nothing from
-`.claude/settings.json`. Drift is judged by what the plugin ships: another commit still matches
-when the install's `spoolway/types.manifest`, cut to `.spoolway/types.subset` as `types.sh write`
-cuts it, holds the same hash lines as the lock, so a commit that changes no type the project
-takes (a bump's own merge) does not ask for another bump. A differing line is drift, and the
-message names its paths. Without a readable manifest the commit decides: when the record is absent
-or lacks `gitCommitSha`, it falls back to the
-version in `claude plugin list --json`, which for a version-less plugin reports `<sha12>[-suffix]`.
-If neither source can decide, the hook says so. The direction of a drift — which revision is the
-older side — is read from any local checkout that holds both commits: the install's own copy, the
-marketplace clone under `$CLAUDE_CONFIG_DIR/plugins/marketplaces/spoolway-companion`, the clone
-`known_marketplaces.json` names, or the project's own checkout when it is the companion's
-repository. A shallow clone that holds only its tip cannot decide. A project with no lock, or a
-lock of another plugin, has nothing to compare and the hook stays silent.
+`claude-plugin/hooks/pin-drift` asks `scripts/spoolway/pin-verdict.sh` (shipped in the
+companion's types beside `lib.sh`) one question: does the installed `spoolway-companion` match the
+project's `.spoolway/plugin.lock`, is it newer, or is it older? The verdict is one of `match`,
+`install newer`, `install older`, `undecidable`. Order comes from the monotonic version in the
+plugin's `.claude-plugin/plugin.json`: `types.sh write` records it in the lock as a `version` line
+beside `revision`, and Claude Code records it as the `version` of the plugin's user-scope install
+record in `$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json`. One record-picking rule serves every
+caller: the newest user-scope record by `lastUpdated`; project-scope records are ignored, and no
+user-scope record is undecidable. The hook reads nothing from `.claude/settings.json`. A project
+with no lock, or a lock of another plugin, has nothing to compare and the hook stays silent.
 
-- **SessionStart** (startup, resume, clear, compact): on drift, it names the remedy that fits the
-  direction. When the install is ahead of the lock (the lock is the older side), it names
-  `/spoolway-companion:setup bump` first and never the update commands, which would be no-ops, and
-  says not to lower or repoint the user-scope record, which serves every consumer. When the install
-  is behind, it prints the user-scope `claude plugin marketplace update` and `claude plugin update
-  … --scope user` commands, unchanged. When no clone or cache holds both revisions, it shows both
-  remedies. When `PIN_DRIFT_PROTECTED` names a path, it also tells the agent not to write there.
-- **PreToolUse** (`Write`, `Edit`): denies writes under `PIN_DRIFT_PROTECTED` while drift persists,
-  with the same direction-aware remedy in the reason. `SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK=false`
-  in the environment Claude Code starts in (not a `companion.env` key) turns the deny into a warning
-  that names the drift and the remedy; any other value, or none, denies. A dispatcher that starts
-  lanes whose branch carries an older lock — so the install is ahead and the gate would deny — sets
-  that variable in the dispatcher's environment, and every lane it starts inherits it; the hook
-  reads it from the environment only and never sets it.
-  It recomputes drift on each call, so the gate lifts once the install matches.
+- **match**: the installed version equals the lock's; nothing is denied.
+- **install newer**: the install is ahead of the lock, so the update commands would be no-ops.
+  SessionStart names `/spoolway-companion:setup bump` and says not to lower or repoint the
+  user-scope record, which serves every consumer; PreToolUse warns and never denies, because the
+  install is ahead.
+- **install older**: SessionStart and PreToolUse keep the user-scope `claude plugin marketplace
+  update` and `claude plugin update … --scope user` commands, and PreToolUse denies writes under
+  `PIN_DRIFT_PROTECTED`.
+- **undecidable**: the lock carries no `version` line, or no user-scope record can be ordered.
+  SessionStart and PreToolUse show both remedies, name `setup bump` first when the lock has no
+  version, and PreToolUse denies writes under `PIN_DRIFT_PROTECTED`.
+
+`SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK=false` in the environment Claude Code starts in (not a
+`companion.env` key) turns the deny for an older or undecidable install into a warning that names
+the drift and the remedy; any other value, or none, denies. An install that is merely newer is
+always a warning. A dispatcher that starts lanes whose branch carries an older lock sets that
+variable in the dispatcher's environment, and every lane it starts inherits it; the hook reads it
+from the environment only and never sets it. The hook recomputes the verdict on each call, so the
+gate lifts once the install matches.
 
 The hook never blocks the session. It cannot report its own missing install, because no hook runs
 until the plugin is installed: that is the consumer-owned `missing-plugin.sh` hook of Install. Run
-the tests with `tests/pin-drift.test.sh` (needs `bash`, `git` and `jq`).
+the tests with `tests/pin-drift.test.sh` and `tests/pin-verdict.test.sh` (need `bash` and `jq`).
 
 ## Skills
 
@@ -267,6 +268,15 @@ It reads spoolway's formats from the binary and needs `bash`, `jq`, `git` and `s
 `tests/spoolway-repair.test.sh` replays it offline on a fixture of the 2026-10-07 incident task and
 on two synthetic tasks written as the Developing task template writes them
 (`tests/fixtures/spoolway-repair/`), under a stub `spoolway` and `gh`.
+
+**`/spoolway-companion:spoolway-model-sync --model <family> --target <version> [--source <version>]
+[--instances <name|path>,...] [--sync-running]`**, which only a person can start, moves a model
+family up or down in the types, in one pull request, and drafts one Developing task per named
+consumer to take it, queued once the pull request has merged and the install carries it. With
+`--sync-running` it also proposes the overrides that move the unfinished tasks before the take. Its
+mechanical half, `skills/spoolway-model-sync/model-sync.sh`, has three subcommands: `apply` writes in
+the companion's checkout, `instance` and `running` only read a consumer. It needs `bash`, `git`, and
+`jq` and `spoolway` for `running`. `tests/spoolway-model-sync.test.sh` drives it offline.
 
 ## Pipeline types
 

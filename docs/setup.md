@@ -92,13 +92,15 @@ claude plugin install spoolway-companion@spoolway-companion --scope user
 ```
 
 Restart Claude Code, run setup again, and it takes the types at the installed revision into
-`.spoolway/plugin.lock`. The revision of the companion is every merge to `main`; the lock is the
-only place a consumer records which one it took. The `pin-drift` hook compares it with the install
-at each session start, by the types each holds: a later merge that changes no type the consumer
-takes is no drift, and `setup.sh bump` says "nothing to bump" for it. When they do differ, the hook
-reads the direction from any checkout that holds both revisions: an install ahead of the lock is
-retaken with `setup.sh bump` as a pull request in the consumer, an install behind is brought
-forward with the user-scope update commands, and an unknown direction shows both.
+`.spoolway/plugin.lock`, recording the plugin's monotonic version beside the revision. The
+revision is every merge to `main`; the lock is the only place a consumer records which one it
+took. The `pin-drift` hook asks the pin-verdict module whether the installed plugin matches, is
+newer than or is older than the lock, by that version: an install ahead of the lock warns and names
+`setup.sh bump` as a pull request in the consumer, an install behind keeps the user-scope update
+commands and denies writes under `PIN_DRIFT_PROTECTED`, and a lock with no `version` line (or no
+orderable user-scope record) is undecidable and names `setup bump` too. A later merge that ships
+the same types still has a newer version, but only warns; `setup.sh bump` says "nothing to bump"
+for it because the retake would move only the lock's revision.
 
 A plugin that is not installed cannot report itself, so a consumer owns a SessionStart hook that
 does: copy `claude-plugin/templates/claude/hooks/missing-plugin.sh` to
