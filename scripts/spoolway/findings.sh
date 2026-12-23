@@ -39,6 +39,9 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=lib.sh
 . "$here/lib.sh"
+[ -f "$here/tracker.sh" ] || { echo "ENVIRONMENT: scripts/spoolway/tracker.sh is missing beside findings.sh. Add \`scripts/spoolway/tracker.sh\` to .spoolway/types.subset when the repository has one, run \`/spoolway-companion:spoolway-types\` and commit what it writes" >&2; exit 1; }
+# shellcheck source=tracker.sh
+. "$here/tracker.sh"
 
 DIGEST_REPO=
 MAX_FINDINGS=5
@@ -138,28 +141,28 @@ fi
 # Only what the tracker printed is an answer: its warnings go to a file, never into the URL.
 err=$scratch/findings.err
 DIGEST_REPO=$(companion_env FINDINGS_REPO)
-if [ -z "$DIGEST_REPO" ] && ! DIGEST_REPO=$(cd "${SPOOLWAY_REPO:-.}" && gh repo view --json nameWithOwner --jq .nameWithOwner 2> "$err"); then
-  echo "REFUSED: cannot tell which repository holds the weekly digest: set FINDINGS_REPO or run inside a GitHub checkout gh can read: $(cat "$err")" >&2
+if [ -z "$DIGEST_REPO" ] && ! DIGEST_REPO=$(tracker_resolve_container "${SPOOLWAY_REPO:-.}" 2> "$err"); then
+  echo "REFUSED: cannot tell which repository holds the weekly digest: set FINDINGS_REPO or run inside a checkout the tracker can read: $(cat "$err")" >&2
   exit 2
 fi
-if ! digest=$(gh issue list --repo "$DIGEST_REPO" --state open --search "weekly digest in:title sort:created-desc" --json url,title \
-  --jq '[.[] | select(.title | ascii_downcase | startswith("weekly digest"))][0].url // empty' 2> "$err"); then
-  echo "REFUSED: could not read $DIGEST_REPO to find the weekly digest issue: $(cat "$err")" >&2
+if ! tracker_find_open_by_title "$DIGEST_REPO" "weekly digest"; then
+  echo "REFUSED: could not read $DIGEST_REPO to find the weekly digest issue: $tracker_error" >&2
   exit 2
 fi
+digest=$tracker_url
 if [ -z "$digest" ]; then
   echo "NO DIGEST: $DIGEST_REPO has no open issue whose title starts with \"weekly digest\"; nothing was written" >&2
   exit 3
 fi
 
 # Exactly one comment per run: the marker file above, then the digest's own comments.
-number=${digest##*/}
-if ! existing=$(gh api "repos/$DIGEST_REPO/issues/$number/comments" --paginate \
-  --jq ".[] | select(.body | contains(\"$marker\")) | .html_url" 2> "$err"); then
-  echo "REFUSED: could not read the comments of $digest: $(cat "$err")" >&2
+# A tracker that has not verified that a marker survives is named on stderr: no comment with the
+# marker is then no proof that none was posted, and the file above is the record.
+if ! tracker_find_marker "$DIGEST_REPO" "$digest" "$marker"; then
+  echo "REFUSED: could not read the comments of $digest: $tracker_error" >&2
   exit 2
 fi
-existing=$(printf '%s\n' "$existing" | grep -E '^https://github\.com/' | head -1 || true)
+existing=$tracker_url
 if [ -n "$existing" ]; then
   echo "$existing" > "$written"
   rm -f "$body.blocks"
@@ -180,10 +183,10 @@ fi
 } > "$body"
 rm -f "$body.blocks"
 
-if ! url=$(gh issue comment "$digest" --body-file "$body" 2> "$err"); then
-  echo "REFUSED: $digest did not take the findings: $(cat "$err")" >&2
+if ! tracker_comment "$digest" "$body"; then
+  echo "REFUSED: $digest did not take the findings: $tracker_error" >&2
   exit 2
 fi
-url=$(printf '%s\n' "$url" | grep -Eo 'https://github\.com/[^[:space:]]+' | tail -1 || true)
+url=$tracker_url
 echo "${url:-$digest}" > "$written"
 echo "findings: wrote $kept finding(s) on ${url:-$digest}"

@@ -23,12 +23,44 @@ The task file is the whole brief. Its frontmatter carries the run parameters:
 |---|---|
 | `implementer` | Which step does the work: `implement` or `implement-spec`; absent means `implement`. If it names the other step, change nothing: report a pass at once and ignore the skill's text. Any other value: block. Read this first. |
 | `skip_steps` | If it names your step, change nothing: report a pass at once and ignore the skill's text. Read this second. |
-| `ticket`, `issues` | The input issue, or issues. Read each live with `gh issue view <n> --json state,labels,body,comments` before you start. If its live state contradicts the task body, block and say how. |
+| `ticket`, `issues` | The input issue, or issues. Read each live with `read-thread` before you start. If its live state contradicts the task body, block and say how. |
 | `repos` | The repositories the task changes. This worktree is the first; each other one gets a worktree of its own from the `extra-worktree` step on the `implement` step: see "A task that names extra repositories". |
 | `requires` | What this task waits on, recorded for the reviewer. Not yours to act on. |
 
+## The tracker slot
+
+This prompt names each read or change of an issue by an operation id (`read-thread`, `create-item`
+and the rest), and the tracker slot says which call performs it. Read the slot's path once, in its
+own shell:
+
+    . scripts/spoolway/lib.sh && companion_env TRACKER_SLOT
+
+- Empty: the slot is `.spoolway/tracker-slots/github.md`. If that file is missing, the repository
+  took its types before it shipped: perform the operation with `gh`, as this prompt names it (its
+  options and fields), and leave one `for a person:` handoff note to add the file.
+- Set: read that file, its path relative to the checkout's root or absolute. In the section of the
+  operation, run its `call`: a line starting `$ ` in the Bash tool, any other line as a tool call,
+  with `${TRACKER_MCP_PREFIX}` written out from `companion_env TRACKER_MCP_PREFIX`.
+- What an operation means, its labels and the layout of a map stay in `docs/agents/issue-tracker.md`
+  and `docs/agents/triage-labels.md`: the slot says only which call performs it. Pull requests are
+  no operation of it and stay with `gh pr`.
+- With a slot set, never fall back to `gh`: block, naming the operation id, when the file cannot be
+  read or an entry needs `${TRACKER_MCP_PREFIX}` and it is empty (an `ENVIRONMENT:` block), when the
+  operation's section is missing or `unsupported`, or when a call fails or its tool is not there
+  (name the slot's `server:` line).
+- When a declaration you relied on (`body-fidelity`, `marker-survival`, `citation-discovery`,
+  `author-association`, `state-mapping`, `create-idempotence`) is not at its verified value, say so in
+  one handoff note naming it. With `body-fidelity: unverified`, change no body.
+- An agent with no MCP tools (the `pi` lanes share this prompt) runs the GitHub slot when the key is
+  empty, and blocks, naming the tool call it cannot make, when the slot names one. Unverified: whether
+  such an agent can reach an MCP server.
+
 ## How to do it here
 
+- Before your first edit, read every issue `ticket` or `issues` names with `read-thread`, its
+  comments included, even when the task body looks complete: the body is a copy and the issue may
+  have moved. Leave one handoff note with each issue's state, its number of comments and whether it
+  agrees with the task body. A pass without that note is a step not done.
 - The acceptance criteria are the definition of done. Check each one against what you built.
 - Nobody is at the pane. Never ask a question and never use AskUserQuestion, whatever a skill
   says about agreeing something first: decide, and leave the choice as a handoff note.
@@ -76,7 +108,9 @@ the checks log names a page:
    A later commit that changes a cited path voids a `holds` line: read again, add a new line.
 4. A page that no longer holds is never re-pinned as it stands: recompile it yourself on the
    repository's page write path, from inside this worktree (its `CLAUDE.md` says how; with
-   llm-wiki, export the input issue with `gh issue view <n> --comments > $SPOOLWAY_SCRATCH/<n>.md`,
+   llm-wiki, export the input issue to `$SPOOLWAY_SCRATCH/<n>.md` as Markdown (its title, body and
+   every comment with its author and date, oldest first, from `read-thread`; the slot's `read-thread`
+   notes may name a command that writes that export),
    run `/wiki:ingest` on that file with `--type articles`, then `/wiki:compile` the page). When
    `PAGES_LOG` names a log, the compile's entry there names the page, and the checks read it: a
    page this branch changed that no compile entry names is an edit by hand, and fails them. If the compile moved
@@ -93,8 +127,9 @@ step moves the pins itself after the handover. A red page that cites nothing you
 
 ## When your step is `implement-spec`
 
-The input issue is the spec: its tickets are the issues it lists or that name it as parent, and
-their `Blocked by` sections are the task graph. Read each live. A ticket already closed is done.
+The input issue is the spec: its tickets are the issues it lists or that name it as parent
+(`list-items` with `--child-of`), and their `Blocked by` sections are the task graph. Read each
+live. A ticket already closed is done.
 The skill's text is narrowed like this:
 
 - **The integration branch is the branch of this worktree.** Create no other, and open no draft
