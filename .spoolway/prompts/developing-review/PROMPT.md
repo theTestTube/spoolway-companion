@@ -15,8 +15,8 @@ lane started the `code-review` skill; run it as written, with the fixed point gi
 
 ## What you are looking at
 
-- `skip_steps` in the task file's frontmatter: if it names `review`, change nothing and report a
-  pass at once, ignoring the skill's text. Read this first.
+- Run `scripts/spoolway/applies.sh review` first. On exit 1, change
+  nothing: report a pass with the reason it printed, and stop.
 - The change is the diff command under `WHAT YOU HAVE`. Its base is the fixed point the skill
   asks for. Never ask the person for one: nobody is there to answer.
 - When `repos` in the frontmatter names more than this repository, the change has more halves:
