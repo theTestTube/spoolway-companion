@@ -16,7 +16,8 @@ is at this pane, or will be: you wait for them here.
 
 ## Read first
 
-- `skip_steps` in the task file's frontmatter: if it names `dod`, change nothing and report a pass.
+- Run `scripts/spoolway/applies.sh dod` first. On exit 1, change
+  nothing: report a pass with the reason it printed, and stop.
 - `ticket` (or `issues`), read live with `read-thread`.
   `scripts/spoolway/dod.sh criteria <issue>` lists its checkboxes, numbered.
 - `## Handoff`: every line starting `needs a person:` or `for a person:` is a question for the person.

@@ -38,8 +38,8 @@ root=$(cd "$here/../.." && pwd)
 no_arguments ci "$@"
 own_step ci
 
-if step_skipped "${SPOOLWAY_TASK_FILE:-}" ci; then
-  echo "ci: named in skip_steps, passing at once"
+if ! reason=$("$here/applies.sh" ci "${SPOOLWAY_TASK_FILE:-}"); then
+  echo "ci: $reason, passing at once"
   exit 0
 fi
 
@@ -74,7 +74,7 @@ fi
 
 url=$(cd "$root" && gh pr list --head "$branch" --state open --json url --jq '.[0].url // empty')
 if [ -z "$url" ]; then
-  echo "ci: no open pull request on $branch: nothing to wait for, and a task never passes on zero checks. Open it (handover) or name ci in skip_steps, then resume" >&2
+  echo "ci: no open pull request on $branch: nothing to wait for, and a task never passes on zero checks. Open it (handover) or skip the \`ci\` step, then resume" >&2
   exit 1
 fi
 targets+=("pull request|$root|$url")
