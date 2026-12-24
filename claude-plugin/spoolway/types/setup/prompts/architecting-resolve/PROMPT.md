@@ -73,15 +73,21 @@ own shell:
   prompt, and tell it that a package install for
   research goes outside `$SPOOLWAY_SCRATCH` or not at all. A **grilling** or **prototype** ticket is human-in-the-loop: the owner is at this
   pane and the exchange is theirs, so ask, one question at a time with your recommended answer,
-  and answer from the code and the issues whatever they can answer. Never answer for them.
+  in your turn text as the last thing you write, then end the turn: their answer resumes the
+  session. Never open `AskUserQuestion`; the owner's question guard denies it. Answer from the
+  code and the issues whatever they can answer. Never answer for them.
   A **task** ticket you do alone where you can; otherwise hand the owner a precise checklist.
   A **task** ticket whose work changes a tracked file is neither: this lane edits, commits and pushes
   nothing. Hand it off as a draft Developing task (the drafting rule below, applied to this ticket itself),
   then post a handoff comment on the ticket linking what the draft asks for, keep your claim, close
   nothing and write no Decisions-so-far line for it.
-  Nothing wakes you: wait for each answer in the pane. A reminder from the dispatcher is not the
-  owner's answer: do not report, keep waiting, and leave one handoff note at the end,
-  "quiet-lane reminder: <its text>, at <time>".
+  Nothing wakes you. A reminder from the dispatcher is not the owner's answer: do not report,
+  keep waiting, and leave one handoff note at the end, "quiet-lane reminder: <its text>, at <time>".
+- **A paused task gets no tracker write.** Before each round of tracker writes (the claim, the
+  resolution comment, `close-item`, a map edit, the new tickets), read `stage:` in
+  `$SPOOLWAY_TASK_FILE`. While it reads `paused` or `blocked`, write nothing on the tracker: save
+  the owner's answer to `$SPOOLWAY_SCRATCH/owner-answer.md`, wait, and read `stage:` again when the
+  owner writes to you. Write the round only once it reads `resolve`.
 - Unless the ticket was handed off above, record the resolution as the skill says: the answer as
   a comment on the ticket (`comment`), close the ticket (`close-item`), and append a context pointer to the map's Decisions-so-far. Those are the only writes
   on the tracker besides the new tickets below.
