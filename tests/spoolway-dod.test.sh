@@ -38,10 +38,10 @@ check "developing is at 1.13 and the Sonnet variant at 1.6" \
 # --- The prompts ------------------------------------------------------------------------------
 
 dp="$types/setup/prompts/developing-dod/PROMPT.md"
-check "the dod prompt asks a lane with AskUserQuestion through it, and waits on the tool" \
-  'grep -q "AskUserQuestion" "$dp" && grep -q "blocks until the person answers" "$dp"'
-check "the dod prompt asks in the pane and ends the turn when the lane has no blocking question tool" \
-  'grep -q "no blocking question tool" "$dp" && grep -q "ends its" "$dp" && grep -q "resumes the session" "$dp"'
+check "the dod prompt never tells a lane to ask through AskUserQuestion" \
+  'grep -q "Never open \`AskUserQuestion\`" "$dp" && ! grep -q "blocks until the person answers" "$dp"'
+check "the dod prompt asks in the turn text and ends the turn" \
+  'grep -q "turn text" "$dp" && grep -q "end the turn" "$dp" && grep -q "resumes the session" "$dp"'
 check "the dod prompt never reports while a question is unanswered" \
   'grep -q "Never report while a question is unanswered" "$dp" && grep -q "A dispatcher" "$dp"'
 check "the dod prompt asks one batch question and reads the handoff notes" 'grep -q "needs a person:" "$dp" && grep -q "for a person:" "$dp" && grep -q "once" "$dp"'

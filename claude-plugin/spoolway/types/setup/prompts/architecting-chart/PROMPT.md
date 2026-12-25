@@ -65,8 +65,9 @@ own shell:
   edges (`link-items`). One
   question at a time, each with your recommended answer. Answer from the code and the issues
   whatever they can answer, and ask only the rest.
-- The interview takes as long as it takes. Nothing wakes you: wait for each answer in the pane.
-  If a reminder from the dispatcher arrives while you wait, it is not the owner's answer: do not
+- Ask each question in your turn text, as the last thing you write, and end the turn: the owner's
+  answer resumes the session. Never open `AskUserQuestion`; the owner's question guard denies it.
+  Nothing wakes you. If a reminder from the dispatcher arrives while you wait, it is not the owner's answer: do not
   report, keep waiting, and leave one handoff note at the end, "quiet-lane reminder: <its text>,
   at <time>".
 - The map is bound to the idea issue as a child of it and **without** the close-on-merge label:
