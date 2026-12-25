@@ -32,8 +32,15 @@
 # issue: with no digest open it says so and exits 3, and the lane leaves the findings in its
 # handoff.
 #
+# A `pipeline` value may be wrapped in backticks or quotes, and a trailing `# comment` is ignored
+# there and after `version:`: only quotes, backticks, blanks and that comment are stripped, so
+# another pipeline or version is still dropped.
+#
 # Exit codes: 0 written, already written for this run, or nothing to write; 2 the tracker
-# refused; 3 no digest issue is open.
+# refused; 3 no digest issue is open; 4 at least one finding was dropped (its reason is on
+# stderr as a line starting `findings: dropped`, and a line starting `DROPPED:` ends the run):
+# the admitted ones are written first, and a second call for the run writes nothing again, so the
+# lane copies each dropped finding, with its reason, to its handoff.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -82,7 +89,7 @@ version=
 for dir in "$root/.spoolway/pipelines" "$home/local/pipelines"; do
   file=$dir/$pipeline.yml
   [ -f "$file" ] || continue
-  version=$(awk '/^version:[ \t]*/ { v = $0; sub(/^version:[ \t]*/, "", v); gsub(/[\047"]/, "", v); sub(/[ \t\r]+$/, "", v); print v; exit }' "$file")
+  version=$(awk '/^version:[ \t]*/ { v = $0; sub(/^version:[ \t]*/, "", v); sub(/[ \t]+#.*$/, "", v); gsub(/[\047"`]/, "", v); sub(/[ \t\r]+$/, "", v); print v; exit }' "$file")
   [ -n "$version" ] && break
 done
 if [ -z "$pipeline" ] || [ -z "$version" ]; then
@@ -126,15 +133,20 @@ summary=$(awk -v max="$MAX_FINDINGS" -v out="$body.blocks" -v expected="$expecte
     else if (key == "where") where = value
     else if (key == "type") type = value
     else if (key == "priority") priority = value
-    else if (key == "pipeline") pipeline = value
+    else if (key == "pipeline") { sub(/[ \t]+#.*$/, "", value); gsub(/[\047"`]/, "", value); pipeline = trim(value) }
   }
   END { flush(); printf "%d %d %d\n", kept, dropped, over }
 ' "$source_file")
-kept=${summary%% *}
+read -r kept dropped _ <<< "$summary"
+# A run that dropped a finding ends with exit 4 once what was admitted is written (or at once with
+# none admitted), so the lane copies each dropped finding, with its reason, to its handoff.
+final=0
+[ "$dropped" -gt 0 ] && final=4
 if [ "$kept" -eq 0 ]; then
   rm -f "$body.blocks"
   echo "findings: none admitted; nothing to write"
-  exit 0
+  [ "$final" -eq 0 ] || echo "DROPPED: $dropped finding(s) did not pass; the reasons are on stderr above" >&2
+  exit "$final"
 fi
 
 # The digest: the newest open issue whose title starts with "weekly digest", in any letter case.
@@ -167,7 +179,8 @@ if [ -n "$existing" ]; then
   echo "$existing" > "$written"
   rm -f "$body.blocks"
   echo "findings: already written for run $run: $existing"
-  exit 0
+  [ "$final" -eq 0 ] || echo "DROPPED: $dropped finding(s) did not pass; the reasons are on stderr above" >&2
+  exit "$final"
 fi
 
 {
@@ -190,3 +203,5 @@ fi
 url=$tracker_url
 echo "${url:-$digest}" > "$written"
 echo "findings: wrote $kept finding(s) on ${url:-$digest}"
+[ "$final" -eq 0 ] || echo "DROPPED: $dropped finding(s) did not pass; the reasons are on stderr above" >&2
+exit "$final"

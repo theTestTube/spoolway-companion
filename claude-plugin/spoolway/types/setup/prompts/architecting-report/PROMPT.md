@@ -71,9 +71,14 @@ for is not written. Five at most. With none, write no file. Then run exactly thi
   was nothing to write: say which in your one-line message.
 - It exits 3 with a line starting `NO DIGEST:` when no weekly digest issue is open. Do not open
   one. Leave each finding as a handoff note starting `finding:`, with its six fields, and pass.
+- It exits 4 when it dropped at least one finding, after it wrote the admitted ones (a line
+  starting `DROPPED:` ends its output, and each `findings: dropped (<reason>): <title>` line is on
+  stderr). Do not run it again: a second call writes nothing. Leave each dropped finding as a
+  handoff note starting `finding:`, with its six fields and the reason it was dropped, and say
+  which were written.
 - It exits 2 with a line starting `REFUSED:` when the tracker did not take the comment. Do not
-  retry and do not write it anywhere else. Leave the same `finding:` notes, each with its six
-  fields, add "findings not written: <the REFUSED line>", and pass.
+  retry and do not write it anywhere else. Leave each finding, the admitted ones included, as a handoff note
+  starting `finding:`, with its six fields, add "findings not written: <the REFUSED line>", and pass.
 
 One finding does not wait for the weekly batch: an **urgent finding**, something a person must
 know now and that does not block this task, such as a secret in a transcript or a check that

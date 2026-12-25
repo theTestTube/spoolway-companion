@@ -242,7 +242,7 @@ mkdir -p "$scratch"
 export DIGEST_URL=https://github.com/example/project/issues/50
 run findings.sh write
 check "findings: one with evidence is written as a comment on the digest, and the one without is dropped" \
-  '[ $rc -eq 0 ] && [ "$(grep -c "issue comment" "$CALLS")" = 1 ] && grep -q "^### has evidence" "$BODY_OUT" && ! grep -q "no evidence" "$BODY_OUT" && grep -q "dropped (no evidence)" "$work/err"' "rc=$rc $(cat "$work/err")"
+  '[ $rc -eq 4 ] && [ "$(grep -c "issue comment" "$CALLS")" = 1 ] && grep -q "^### has evidence" "$BODY_OUT" && ! grep -q "no evidence" "$BODY_OUT" && grep -q "dropped (no evidence)" "$work/err"' "rc=$rc $(cat "$work/err")"
 check "findings: the digest is searched in this repository" 'grep "issue list" "$CALLS" | grep -q -- "--repo example/project"'
 check "findings: the comment goes to the digest, not the work issue" 'grep "issue comment" "$CALLS" | grep -q "issues/50"'
 
@@ -302,7 +302,7 @@ make_task report
 mkdir -p "$scratch"
 block "no evidence" "" > "$scratch/findings.md"
 run findings.sh write
-check "findings: none admitted writes no comment" '[ $rc -eq 0 ] && ! grep -q "issue comment" "$CALLS"'
+check "findings: none admitted writes no comment, and a drop exits 4" '[ $rc -eq 4 ] && ! grep -q "issue comment" "$CALLS"'
 
 make_task report
 run findings.sh write
@@ -334,14 +334,14 @@ mkdir -p "$scratch"
 printf '## no variant\n- class: bug\n- evidence: file:1\n- where: task t1\n- type: Developing\n- priority: P1-high\n\n' > "$scratch/findings.md"
 run findings.sh write
 check "findings: a block with no pipeline field is dropped, naming the expected value" \
-  '[ $rc -eq 0 ] && ! grep -q "issue comment" "$CALLS" && grep -q "pipeline is not the expected developing@1.9" "$work/err"' "rc=$rc $(cat "$work/err")"
+  '[ $rc -eq 4 ] && ! grep -q "issue comment" "$CALLS" && grep -q "pipeline is not the expected developing@1.9" "$work/err"' "rc=$rc $(cat "$work/err")"
 
 make_task report
 mkdir -p "$scratch"
 block "wrong variant" "file:1" "developing@9.9" > "$scratch/findings.md"
 run findings.sh write
 check "findings: a block naming a different variant is dropped, naming the expected value" \
-  '[ $rc -eq 0 ] && ! grep -q "issue comment" "$CALLS" && grep -q "pipeline is not the expected developing@1.9" "$work/err"' "rc=$rc $(cat "$work/err")"
+  '[ $rc -eq 4 ] && ! grep -q "issue comment" "$CALLS" && grep -q "pipeline is not the expected developing@1.9" "$work/err"' "rc=$rc $(cat "$work/err")"
 
 make_task report
 mkdir -p "$scratch"
@@ -351,6 +351,49 @@ run findings.sh write
 check "findings: no version resolves exits 2 REFUSED and writes nothing" \
   '[ $rc -eq 2 ] && grep -q "^REFUSED:" "$work/err" && ! grep -q "issue comment" "$CALLS"' "rc=$rc $(cat "$work/err")"
 printf 'version: "1.9"\nsteps: []\n' > "$work/app/.spoolway/pipelines/developing.yml"
+
+# A harmless spelling of the variant is admitted; a different pipeline or version is not.
+make_task report
+mkdir -p "$scratch"
+{ block "backticked" "file:1" '`developing@1.9`'; block "quoted" "file:2" '"developing@1.9"'; block "commented" "file:3" 'developing@1.9  # trial'; } > "$scratch/findings.md"
+run findings.sh write
+check "findings: a pipeline in backticks, in quotes or with a comment is admitted (exit 0)" \
+  '[ $rc -eq 0 ] && grep -q "^### backticked" "$BODY_OUT" && grep -q "^### quoted" "$BODY_OUT" && grep -q "^### commented" "$BODY_OUT"' "rc=$rc $(cat "$work/err")"
+
+make_task report
+mkdir -p "$scratch"
+printf 'version: "1.9"  # trial\nsteps: []\n' > "$work/app/.spoolway/pipelines/developing.yml"
+block "version comment" "file:1" > "$scratch/findings.md"
+run findings.sh write
+check "findings: a comment after version: in the pipeline file is ignored" \
+  '[ $rc -eq 0 ] && grep -q "^### version comment" "$BODY_OUT"' "rc=$rc $(cat "$work/err")"
+printf "version: '1.9' # trial\nsteps: []\n" > "$work/app/.spoolway/pipelines/developing.yml"
+make_task report
+mkdir -p "$scratch"
+block "single quoted version" "file:1" > "$scratch/findings.md"
+run findings.sh write
+check "findings: a single-quoted version with a comment is read" '[ $rc -eq 0 ] && grep -q "^### single quoted version" "$BODY_OUT"' "rc=$rc $(cat "$work/err")"
+printf 'version: "1.9"\nsteps: []\n' > "$work/app/.spoolway/pipelines/developing.yml"
+
+make_task report
+mkdir -p "$scratch"
+block "another version" "file:1" '`developing@1.99`' > "$scratch/findings.md"
+block "another pipeline" "file:2" 'materializing@1.9' >> "$scratch/findings.md"
+run findings.sh write
+check "findings: another version or pipeline is still dropped, with exit 4 and nothing written" \
+  '[ $rc -eq 4 ] && ! grep -q "issue comment" "$CALLS" && grep -q "^DROPPED:" "$work/err" && grep -q "dropped (pipeline is not the expected developing@1.9): another version" "$work/err"' "rc=$rc $(cat "$work/err")"
+
+# A run that drops some: the admitted ones are written first, the exit is 4, a second call writes nothing.
+make_task report
+mkdir -p "$scratch"
+{ block "good one" "file:1"; block "bad variant" "file:2" 'developing@0.1'; block "no evidence" ""; } > "$scratch/findings.md"
+: > "$CALLS"
+run findings.sh write
+check "findings: a partial run writes the admitted finding, then exits 4 naming the drops" \
+  '[ $rc -eq 4 ] && [ "$(grep -c "issue comment" "$CALLS")" = 1 ] && grep -q "^### good one" "$BODY_OUT" && ! grep -q "bad variant" "$BODY_OUT" && grep -q "dropped (pipeline is not" "$work/err" && grep -q "dropped (no evidence)" "$work/err" && grep -q "^DROPPED: 2 " "$work/err"' "rc=$rc $(cat "$work/err")"
+run findings.sh write
+check "findings: a second call for that run exits 0 and writes nothing again" \
+  '[ $rc -eq 0 ] && [ "$(grep -c "issue comment" "$CALLS")" = 1 ]' "rc=$rc $(cat "$work/err")"
 
 echo
 if [ "$failures" -eq 0 ]; then

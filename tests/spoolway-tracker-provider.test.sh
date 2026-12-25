@@ -698,7 +698,7 @@ make_ftask report
 { fblock "has evidence" "scripts/x.sh:3"; fblock "no evidence" ""; } > "$fscratch/findings.md"
 frun findings.sh write
 check "findings: the finding with evidence is one comment on the digest of the provider's tracker, with the run's marker" \
-  '[ $rc -eq 0 ] && [ "$(item_field 50 ".comments | length")" = 1 ] && item_field 50 ".comments[0].body" | grep -q "^### has evidence" && ! item_field 50 ".comments[0].body" | grep -q "no evidence\$" && item_field 50 ".comments[0].body" | grep -qF "<!-- spoolway-findings: r1 -->"' "$(said) $(item_field 50 .comments)"
+  '[ $rc -eq 4 ] && [ "$(item_field 50 ".comments | length")" = 1 ] && item_field 50 ".comments[0].body" | grep -q "^### has evidence" && ! item_field 50 ".comments[0].body" | grep -q "no evidence\$" && item_field 50 ".comments[0].body" | grep -qF "<!-- spoolway-findings: r1 -->"' "$(said) $(item_field 50 .comments)"
 check "findings: the digest is searched by title, open items only, in the container the provider resolved" \
   'grep -q "search-items org/project weekly digest --in title --state open" "$CALLS" && grep -q "^tracker resolve-container" "$CALLS" && no_gh_issue' "$(grep ^tracker "$CALLS")"
 check "findings: the closed digest is not written to" '[ "$(item_field 51 ".comments | length")" = 0 ]'
