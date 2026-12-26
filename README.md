@@ -278,6 +278,50 @@ mechanical half, `skills/spoolway-model-sync/model-sync.sh`, has three subcomman
 the companion's checkout, `instance` and `running` only read a consumer. It needs `bash`, `git`, and
 `jq` and `spoolway` for `running`. `tests/spoolway-model-sync.test.sh` drives it offline.
 
+## Stopped tasks
+
+`scripts/spoolway/stopped.sh [<task>] [--all]`, shipped with the types, prints every stopped task
+(`blocked`, `paused` or `hook_failed`) as one JSON object, with the facts a diagnosis needs and no
+judgement about them. It reads the spoolway project of the current directory, or with `--all` every
+`~/.spoolway/*/project.toml` whose `root` exists. It resumes, edits, posts and writes nothing.
+
+```json
+{
+  "projects": [{"project": "/path/to/checkout", "dispatcher": {"running": true, "pid": 4242}}],
+  "tasks": [{
+    "project": "/path/to/checkout", "id": "t1-example", "step": "dod", "state": "paused",
+    "time": "2026-12-01 10:00", "reason": "`dod` reminded 3 times and never reported", "times": 2,
+    "handoff": [{"step": "implement", "text": "needs a person: ..."}],
+    "document": "<home>/queue/t1-example.md", "log": "<home>/commands/t1-example · ci.log",
+    "worktree": {"path": "<home>/worktrees/task-t1-example", "present": true},
+    "pull_request": {"state": "MERGED", "url": "https://github.com/owner/repo/pull/1"}
+  }],
+  "errors": []
+}
+```
+
+- `project` is the checkout's root, and `dispatcher` is told per project; `pid` is `null` unless the
+  process runs.
+- `step` is the step `spoolway queue list` gives.
+- `time` and `reason` are those of the last stop line of the document's Status Log. The reason
+  leaves out the pane id; a stop with no reason takes the `` `<step>` exited <n> `` line just before
+  it, or before the loop-cap line that precedes it, and is `null` without one. `times` counts how many stops in a row, the last one included, had
+  that reason; it is 1 when there is no reason.
+- `handoff` holds the Handoff notes that ask a person, told apart as `spoolway-repair` tells them.
+- `log` is the task's newest command-step log, `worktree` is `null` when the document names none.
+- `pull_request` is that of the task's branch in this repository, not in an extra one. `state` is
+  `OPEN`, `MERGED`, `CLOSED`, `none` when there is no pull request, or `unknown` when `gh` did not
+  answer, which is never `none`.
+
+`errors` lists what could not be read, as `{project, error}`, with `task` where one is named: a
+project that does not answer, a home whose checkout is now bound to another one, a task document spoolway cannot parse, or a task no read project
+holds. The object is still printed with everything that was read, and the exit is 1. A usage error
+or a missing `jq` exits 2 and prints no object. A task that exists and is not stopped gives no task
+and exit 0. Each `spoolway` and `gh` call has a time limit of 30 seconds (`STOPPED_TIMEOUT`).
+
+It needs `bash`, `jq`, `gh`, `timeout` and `spoolway` 0.19.0. `tests/spoolway-stopped.test.sh`
+runs it offline, under a stub `spoolway` and the fake `gh`.
+
 ## Pipeline types
 
 spoolway reads only the checkout, so each consuming repository carries a tracked copy of the
