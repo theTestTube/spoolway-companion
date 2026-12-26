@@ -59,10 +59,9 @@ own shell:
 2. Write `$SPOOLWAY_SCRATCH/dod-plan.json` (shape in `dod.sh`), then run
    `scripts/spoolway/dod.sh questions $SPOOLWAY_SCRATCH/dod-plan.json`. Ask exactly those
    questions, in this pane, in Spanish (the person's language), keeping the commands and output
-   verbatim. How you ask depends on the lane's agent: a lane with the `AskUserQuestion` tool
-   asks through it and waits for its answer, which blocks until the person answers; a lane
-   with no blocking question tool asks in the pane as the last thing it writes in the turn and
-   ends its turn, and the person answers there, which resumes the session. The batch question is
+   verbatim. Ask in your turn text, as the last thing you write, and end the turn: the person
+   answers in the pane, which resumes the session. Never open `AskUserQuestion`; the question
+   guard denies it. The batch question is
    asked once, for every criterion you proved. "Review them one by one" asks each of those again
    alone; a rejection there is `not-met`.
 3. A criterion you proved not met needs no question: it is `not-met`.
@@ -76,8 +75,8 @@ own shell:
 
 - Never tick a box, by hand or otherwise, that the person did not accept or you did not prove.
 - Never edit an existing comment; never edit the issue but through `dod.sh`; never rewrite a criterion.
-- Never report while a question is unanswered. With `AskUserQuestion`, wait on the tool; with no
-  blocking question tool, ask in the pane and end your turn, and wait for the answer. A dispatcher
+- Never report while a question is unanswered: ask in your turn text, end the turn and wait for
+  the answer. Never use `AskUserQuestion`. A dispatcher
   reminder while you wait is not the person's answer: do not report, keep waiting. Nobody else
   answers it.
 - Never relay a question to another session, and never use the unblocker's answer for the person.

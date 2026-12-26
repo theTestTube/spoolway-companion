@@ -35,6 +35,7 @@ The project's vocabulary is in [GLOSSARY.md](GLOSSARY.md).
     consumer named by `--instances`.
   - `hooks/pin-drift` asks the pin-verdict module whether the installed plugin matches, is newer
     than or is older than the version the consumer's `.spoolway/plugin.lock` records.
+  - `hooks/session-facts` prints where the session is in a spoolway project, read-only.
   - `spoolway/types/` is the one definition of the pipeline types.
   - `templates/` holds files a consumer copies once and owns from then on, laid out like the
     consumer with `setup/` for `.spoolway/`, `github/` for `.github/` and `claude/` for `.claude/`: the `github.sh`
@@ -130,7 +131,7 @@ implements in [docs/tracker-slot.md](docs/tracker-slot.md); the setup skill in
 | `scripts/spoolway/checks.sh` | the repository's checks, the same lines as its CI | required |
 | `scripts/spoolway/handover.sh` | push the branch and open the pull request | required |
 | `scripts/spoolway/extra-worktree.sh`, `extra-handover.sh`, `extra-cleanup.sh` | a worktree, a pull request and a cleanup in each extra repository a task's `repos` names | write them to pass at once and block a task naming more than one repository, as this repository's own do |
-| `.spoolway/companion.env` | `KEY=value` lines read by the shipped scripts (below); an environment variable that is set and not empty wins | each key's own, in the table below |
+| `.spoolway/companion.env` | `KEY=value` lines read by the shipped scripts (below); an environment variable that is set and not empty wins, and is named on standard error when the file says otherwise; the pin-drift escape hatch is read from the file alone | each key's own, in the table below |
 | `docs/agents/projects.md` | the projects, the rule for `repos`, and any private feedback repository | the project is the repository itself |
 | the tracker slot: `TRACKER_SLOT` and `TRACKER_MCP_PREFIX`, `TRACKER_PROVIDER` | a Markdown file that maps each neutral tracker operation to a call, for the lanes, and a provider command that serves them to the shell steps ([docs/tracker-slot.md](docs/tracker-slot.md)); a slot for the remote Azure DevOps MCP server is a template, `claude-plugin/templates/tracker-slots/azure-devops-remote-mcp.md`, copied once | GitHub through `gh` |
 | `.spoolway/hooks/github.sh` | the issue-tracking hook, copied from `claude-plugin/templates/` | tasks still run; no `spoolway:*` labels, no close on merge, no issue reads |
@@ -145,7 +146,8 @@ implements in [docs/tracker-slot.md](docs/tracker-slot.md); the setup skill in
 | `PAGES_LOG`, `PAGES_COMPILE_PATTERN` | `pins.sh` | the log a page compile writes, and the pattern of its entry; no log means no check that a page was compiled, not edited by hand |
 | `PAGES_COMMIT_PREFIX` | `pins.sh` | the subject prefix of the pin commit |
 | `PIN_DRIFT_PROTECTED` | `hooks/pin-drift` | the path writes are denied under while the install is older than the lock or cannot be ordered; unset means no denial |
-| `RUN_REPORT_REPO` | `run-report.sh` | where run reports are filed; unset means the run's own repository |
+| `RUN_REPORT_REPO` | `run-report.sh` | for run reports only: where they are filed; unset means the run's own repository. A repository without the `run-report` label is refused, on GitHub and on a tracker with a catalogue of labels; a tracker whose labels are free-form tags applies it |
+| `OWNER_LANGUAGE` | the prompts that ask the owner | the language and regional variety a lane writes its questions in; unset means Spanish from Spain, with no Rioplatense forms |
 | `FINDINGS_REPO` | `findings.sh` | where the weekly digest lives; unset means the run's own repository |
 | `MATERIALIZING_REPO` | `/spoolway-companion:setup` only | the repository of Materializing's specs; the prompts read it from `docs/agents/projects.md`, where setup writes it too |
 | `MATERIALIZING_GATES` | `materializing-gates.sh` | the gate command, as words, that the `gates` step runs on what `document` wrote (for example `scripts/gates/run.sh lint links`); unset means no gate command runs |
@@ -171,6 +173,12 @@ lane worktree, keeps any value already set, and never blocks the session. The sa
 as `scripts/spoolway/lane-env.sh` for a prompt or a script to source. Run the tests with
 `tests/spoolway-lane-env.test.sh` (needs `bash`, `git` and `jq`).
 
+In a lane the same hook also lists, by name and never by value, each inherited variable that differs
+from `.spoolway/companion.env`: a key the file sets and the environment sets otherwise, and any
+variable whose name holds `PIN_DRIFT` that the file does not set to the same value, and
+`COMPANION_ENV_FILE` when it names another file. A dispatcher or
+a terminal server started long ago can carry such a value. It prints nothing when none differs.
+
 `claude-plugin/hooks/pin-drift` asks `scripts/spoolway/pin-verdict.sh` (shipped in the
 companion's types beside `lib.sh`) one question: does the installed `spoolway-companion` match the
 project's `.spoolway/plugin.lock`, is it newer, or is it older? The verdict is one of `match`,
@@ -194,17 +202,36 @@ with no lock, or a lock of another plugin, has nothing to compare and the hook s
   SessionStart and PreToolUse show both remedies, name `setup bump` first when the lock has no
   version, and PreToolUse denies writes under `PIN_DRIFT_PROTECTED`.
 
-`SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK=false` in the environment Claude Code starts in (not a
-`companion.env` key) turns the deny for an older or undecidable install into a warning that names
-the drift and the remedy; any other value, or none, denies. An install that is merely newer is
-always a warning. A dispatcher that starts lanes whose branch carries an older lock sets that
-variable in the dispatcher's environment, and every lane it starts inherits it; the hook reads it
-from the environment only and never sets it. The hook recomputes the verdict on each call, so the
-gate lifts once the install matches.
+`SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK=false` in the project's `.spoolway/companion.env` turns
+the deny for an older or undecidable install into a warning that names the drift and the remedy;
+any other value, or none, denies. The hook reads it from that file alone: the environment variable
+of that name no longer opens it, and a session that carries it is told that it is ignored. An
+install that is merely newer is always a warning. The hook recomputes the verdict on each call, so
+the gate lifts once the install matches.
 
 The hook never blocks the session. It cannot report its own missing install, because no hook runs
 until the plugin is installed: that is the consumer-owned `missing-plugin.sh` hook of Install. Run
 the tests with `tests/pin-drift.test.sh` and `tests/pin-verdict.test.sh` (need `bash` and `jq`).
+
+`claude-plugin/hooks/session-facts` prints where the session is, on **SessionStart**, so that it is
+in view before any failure is reasoned about. In a checkout with `.spoolway/` it adds at most eight
+lines to the context, and elsewhere it prints nothing:
+
+- the session's current path;
+- the branch, or the commit of a detached `HEAD`;
+- the project's registered checkout: `root` in the lane home's `project.toml`, else the
+  `spoolway-root` spoolway keeps in the repository's common git directory;
+- in a lane, the task and the step its task file names;
+- the dispatcher, from `spoolway queue list`: stopped, or running since when;
+- the pin verdict of `pin-verdict.sh`: `match`, `install newer`, `install older` or
+  `undecidable`. The remedy stays `pin-drift`'s.
+
+It writes nothing and always exits 0. A fact it cannot read is `unknown`: a missing tool (without
+`timeout` nothing external is run), a missing lock, or a call that fails or outlasts its few
+seconds. A dispatcher whose pid is alive and whose start time cannot be read is `running since
+unknown`. A checkout with no registered path is not handed to `spoolway`, so its dispatcher is
+`unknown` too. It repairs nothing. Run the tests with
+`tests/session-facts.test.sh` (needs `bash`, `git`, `jq` and `timeout`).
 
 ## Skills
 

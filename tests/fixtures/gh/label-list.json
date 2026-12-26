@@ -1,0 +1,18 @@
+{
+  "command": [
+    "gh",
+    "label",
+    "list",
+    "--repo",
+    "theTestTube/spoolway-companion",
+    "--search",
+    "enhancement",
+    "--limit",
+    "100",
+    "--json",
+    "name"
+  ],
+  "exit": 0,
+  "stdout": "[{\"name\":\"enhancement\"}]\n",
+  "stderr": ""
+}

@@ -91,6 +91,7 @@ push() { git push -q origin "$1:refs/heads/$2"; branches+=("$2"); }
 number_of() { printf '%s\n' "$1" | grep -Eo '[0-9]+$' | tail -1; }
 
 capture repo-view gh repo view --json nameWithOwner
+capture label-list gh label list --repo "$repo" --search enhancement --limit 100 --json name
 
 # --- Issues -----------------------------------------------------------------------------------
 
