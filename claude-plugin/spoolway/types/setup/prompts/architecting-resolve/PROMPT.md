@@ -76,6 +76,7 @@ own shell:
   in your turn text as the last thing you write, then end the turn: their answer resumes the
   session. Never open `AskUserQuestion`; the owner's question guard denies it. Answer from the
   code and the issues whatever they can answer. Never answer for them.
+  Write what you ask the owner in the language and variety that `. scripts/spoolway/lib.sh && companion_env OWNER_LANGUAGE "Spanish from Spain, with no Rioplatense forms"` prints, whatever a `CLAUDE.md` says about the product's text.
   A **task** ticket you do alone where you can; otherwise hand the owner a precise checklist.
   A **task** ticket whose work changes a tracked file is neither: this lane edits, commits and pushes
   nothing. Hand it off as a draft Developing task (the drafting rule below, applied to this ticket itself),

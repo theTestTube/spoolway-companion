@@ -144,6 +144,7 @@ implements in [docs/tracker-slot.md](docs/tracker-slot.md); the setup skill in
 | `PAGES_COMMIT_PREFIX` | `pins.sh` | the subject prefix of the pin commit |
 | `PIN_DRIFT_PROTECTED` | `hooks/pin-drift` | the path writes are denied under while the install is older than the lock or cannot be ordered; unset means no denial |
 | `RUN_REPORT_REPO` | `run-report.sh` | where run reports are filed; unset means the run's own repository |
+| `OWNER_LANGUAGE` | the prompts that ask the owner | the language and regional variety a lane writes its questions in; unset means Spanish from Spain, with no Rioplatense forms |
 | `FINDINGS_REPO` | `findings.sh` | where the weekly digest lives; unset means the run's own repository |
 | `MATERIALIZING_REPO` | `/spoolway-companion:setup` only | the repository of Materializing's specs; the prompts read it from `docs/agents/projects.md`, where setup writes it too |
 | `MATERIALIZING_GATES` | `materializing-gates.sh` | the gate command, as words, that the `gates` step runs on what `document` wrote (for example `scripts/gates/run.sh lint links`); unset means no gate command runs |
