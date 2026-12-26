@@ -33,6 +33,7 @@ The project's vocabulary is in [GLOSSARY.md](GLOSSARY.md).
     consumer named by `--instances`.
   - `hooks/pin-drift` asks the pin-verdict module whether the installed plugin matches, is newer
     than or is older than the version the consumer's `.spoolway/plugin.lock` records.
+  - `hooks/session-facts` prints where the session is in a spoolway project, read-only.
   - `spoolway/types/` is the one definition of the pipeline types.
   - `templates/` holds files a consumer copies once and owns from then on, laid out like the
     consumer with `setup/` for `.spoolway/`, `github/` for `.github/` and `claude/` for `.claude/`: the `github.sh`
@@ -209,6 +210,26 @@ the gate lifts once the install matches.
 The hook never blocks the session. It cannot report its own missing install, because no hook runs
 until the plugin is installed: that is the consumer-owned `missing-plugin.sh` hook of Install. Run
 the tests with `tests/pin-drift.test.sh` and `tests/pin-verdict.test.sh` (need `bash` and `jq`).
+
+`claude-plugin/hooks/session-facts` prints where the session is, on **SessionStart**, so that it is
+in view before any failure is reasoned about. In a checkout with `.spoolway/` it adds at most eight
+lines to the context, and elsewhere it prints nothing:
+
+- the session's current path;
+- the branch, or the commit of a detached `HEAD`;
+- the project's registered checkout: `root` in the lane home's `project.toml`, else the
+  `spoolway-root` spoolway keeps in the repository's common git directory;
+- in a lane, the task and the step its task file names;
+- the dispatcher, from `spoolway queue list`: stopped, or running since when;
+- the pin verdict of `pin-verdict.sh`: `match`, `install newer`, `install older` or
+  `undecidable`. The remedy stays `pin-drift`'s.
+
+It writes nothing and always exits 0. A fact it cannot read is `unknown`: a missing tool (without
+`timeout` nothing external is run), a missing lock, or a call that fails or outlasts its few
+seconds. A dispatcher whose pid is alive and whose start time cannot be read is `running since
+unknown`. A checkout with no registered path is not handed to `spoolway`, so its dispatcher is
+`unknown` too. It repairs nothing. Run the tests with
+`tests/session-facts.test.sh` (needs `bash`, `git`, `jq` and `timeout`).
 
 ## Skills
 
