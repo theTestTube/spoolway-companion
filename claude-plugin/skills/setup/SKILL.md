@@ -46,7 +46,7 @@ rename. It refuses, writing nothing, when the result would leave a plugin with n
 2. If `old plugin` names a plugin, say that another plugin owns this repo's types; the companion goes in beside it, and that plugin, its settings entry, its lock and its lock gate stay untouched. Its cut-over is separate work.
 3. Interview the person, one question at a time, in this order, offering the answer you recommend:
    1. Mono-repo or multi-repo. For multi-repo: the extra repositories (`owner/repo`), the folder their worktrees live under, and the rule for a task's `repos`.
-   2. Which pipelines to take (`architecting`, `developing`, `developing-sonnet-review`, `feeding-back`, `materializing`), or all of them.
+   2. Which pipelines to take (`architecting`, `developing`, `developing-sonnet-review`, `feeding-back`, `materializing`, `stopped-triage`), or all of them.
    3. Issue tracking on GitHub, yes or no; when yes, the `owner/repo` of the project's issues.
    4. Where run reports and findings go, and the repository that holds Materializing's specs. A destination that must stay private goes into a machine-local file that `COMPANION_ENV_FILE` names, never into an answer.
    5. A wiki, yes or no. When yes: its pages directory, its log file, the pattern of a compile entry in the log, its gate command, its commit prefix; and whether to add llm-wiki (the `owner/repo` of its catalogue).

@@ -25,8 +25,8 @@ what the tracker says and never decides what to do about it.
 _Avoid_: tracker library, GitHub helper
 
 **Pipeline**:
-An ordered set of steps a task runs through: Developing, Materializing, Architecting or
-Feeding-back.
+An ordered set of steps a task runs through: Developing, Materializing, Architecting,
+Feeding-back or Stopped triage.
 
 **Run**:
 One pass of a task through its pipeline, identified by a run id; a task queued again starts a new

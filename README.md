@@ -363,6 +363,51 @@ and exit 0. Each `spoolway` and `gh` call has a time limit of 30 seconds (`STOPP
 It needs `bash`, `jq`, `gh`, `timeout` and `spoolway` 0.19.0. `tests/spoolway-stopped.test.sh`
 runs it offline, under a stub `spoolway` and the fake `gh`.
 
+### The daily stopped-task triage
+
+The `stopped-triage` pipeline leaves one local report of every stopped task of the project: its
+cause, its evidence, and whether Claude or a person acts next. It resumes, repairs and posts
+nothing. Its steps:
+
+1. `select`, a command: `stopped.sh`, the run's own task left out. With nothing stopped, or a failed
+   read, it goes to `publish`, so no agent runs.
+2. `diagnose`: an agent that starts `/spoolway-companion:unblock` over those tasks, read-only.
+3. `publish`, a command: replaces `latest.json` and `latest.md` in `.scratch/spoolway/stopped/` of
+   the main checkout, each in one move. It does so on every run, saying that nothing is stopped or
+   that the read failed. Every selected task has a row; one the agent missed is marked "needs a
+   person". It refuses a path that is not git-ignored: put `.scratch/` in `.gitignore` or
+   `.git/info/exclude`, which `collect` needs too.
+4. `collect`.
+
+The report carries the time it was written and each task's stop time, and `unblock` reuses a row
+only while the stop time is the same. It quotes lane logs, so it is never posted.
+
+What queues it is a routine and a job, both the consumer's. The routine is a folder holding the
+task template as it is, without its comment:
+
+```text
+.spoolway/routines/daily-stopped-triage/stopped-triage.md   from .spoolway/templates/tasks/stopped-triage.md
+```
+
+The job goes in the machine's jobs file (bare `spoolway`, routines tab, writes it; add `base` by
+hand):
+
+```toml
+[jobs.daily-stopped-triage]
+schedule = "0 8 * * *"
+pipeline = "stopped-triage"
+routine = "daily-stopped-triage"
+base = "main"
+```
+
+A job is fired by the dispatcher, and on spoolway 0.19.0 that sets three limits:
+
+- It fires only while `spoolway dispatch` runs.
+- A window missed with the dispatcher down is not caught up when it starts.
+- A window is skipped while the previous copy is still queued. No step here is gated and every
+  expected failure has a route, but a lane that stops on its own (a usage limit, an unanswered
+  prompt) leaves the task queued and the report old until a person resumes or unqueues it.
+
 ## Pipeline types
 
 spoolway reads only the checkout, so each consuming repository carries a tracked copy of the
