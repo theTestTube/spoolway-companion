@@ -1,0 +1,56 @@
+# Stopped triage: the daily read-only report of stopped tasks. A person queues it as a daily job
+# (README, "The daily stopped-task triage"). Its first step is a command, no model: it lists the
+# project's `blocked`, `paused` and `hook_failed` tasks, this run's own left out. With none, or
+# when the read fails, it goes straight to `publish`, so no agent runs; the report is replaced
+# either way and says which. With some, `diagnose` starts the `unblock` skill, which changes
+# nothing, and `publish` writes the report to `.scratch/spoolway/stopped/` of the main checkout.
+# The report quotes lane logs and is never posted. No step is gated and every expected failure has
+# a route, because a job skips its window while the previous copy is still queued. The run changes
+# no code and opens no pull request. Raise `version` when a step's model, effort or loop changes,
+# so `spoolway eval` compares like with like.
+
+version: "1.0"
+
+description: >-
+  A daily job queues it. It lists the project's stopped tasks, runs nothing when there are none,
+  and otherwise diagnoses them read-only and leaves one local report of each cause, its evidence
+  and who acts next.
+
+steps:
+  # The selection, a command. Exit 0: tasks to diagnose, on to `diagnose`. Any other exit: nothing
+  # stopped or a failed read, on to `publish`.
+  - id: select
+    description: List the project's stopped tasks, this one left out; with none, or a failed read, skip the diagnosis.
+    run: scripts/spoolway/stopped-triage.sh select
+    hide: true
+    timeout: 15m
+    on_pass: diagnose
+    on_fail: publish
+
+  # A lane that cannot diagnose reports a fail, and `publish` marks every task it missed.
+  - id: diagnose
+    description: Diagnose each selected task with the unblock skill, read-only, and write one row per task.
+    agent: claude
+    prompt: stopped-triage-diagnose
+    model: claude-opus-5-6
+    effort: medium
+    skills: spoolway-companion:unblock
+    on_pass: publish
+    on_fail: publish
+
+  - id: publish
+    description: Replace the report in the main checkout's .scratch/spoolway/stopped/ with this run's.
+    run: scripts/spoolway/stopped-triage.sh publish
+    hide: true
+    timeout: 5m
+    on_pass: collect
+    on_fail: collect
+
+  # The last step before `done`, always: at `done` spoolway deletes the task's scratch space and
+  # its command-step logs, so this step copies both out first.
+  - id: collect
+    description: Copy the task's scratch space and command-step logs out of spoolway's home before done deletes them.
+    run: scripts/spoolway/collect.sh --keep-days 90
+    hide: true
+    timeout: 10m
+    on_pass: done

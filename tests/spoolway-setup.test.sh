@@ -139,7 +139,7 @@ check "config.toml gains issue_tracking, the rest kept" \
 check "companion.env reads back what was answered, a pattern with blanks included" \
   '[ "$(envval "$c" RUN_REPORT_REPO)" = acme/widgets ] && [ "$(envval "$c" PAGES_COMPILE_PATTERN)" = "## \[[0-9-]*\] compile | " ]' "$(cat "$c/.spoolway/companion.env")"
 check "types.subset takes the chosen pipelines and not the others" \
-  'grep -qx ".spoolway/pipelines/developing.yml" "$c/.spoolway/types.subset" && grep -qx ".spoolway/pipelines/architecting.yml" "$c/.spoolway/types.subset" && ! grep -q "^\.spoolway/.*\(feeding-back\|materializing\)" "$c/.spoolway/types.subset"'
+  'grep -qx ".spoolway/pipelines/developing.yml" "$c/.spoolway/types.subset" && grep -qx ".spoolway/pipelines/architecting.yml" "$c/.spoolway/types.subset" && ! grep -q "^\.spoolway/.*\(feeding-back\|materializing\|stopped-triage\)" "$c/.spoolway/types.subset"'
 check "the consumer scripts are written, executable, checks with the answered gate" \
   'for s in checks handover extra-worktree extra-handover extra-cleanup; do [ -x "$c/scripts/spoolway/$s.sh" ] || exit 1; done; sed -n "/# gates: begin/,/# gates: end/p" "$c/scripts/spoolway/checks.sh" | grep -qx "bash tests/run.sh"'
 check "no materializing script is written for a consumer that does not take it" '[ -z "$(ls "$c/scripts/spoolway" | grep materializing)" ]'
