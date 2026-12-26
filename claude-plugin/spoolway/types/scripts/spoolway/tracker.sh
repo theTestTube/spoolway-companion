@@ -253,6 +253,25 @@ tracker_find_by_body() {
   tracker_url=$out
 }
 
+# tracker_has_label <container> <label>: whether the container can take an item with the label, asked
+# before anything is created. Returns 0 when it can, 1 when its catalogue lacks the label, 2, with
+# `tracker_error`, when the labels cannot be read. No operation of the provider contract lists a
+# container's labels, so with a provider this returns 0: a tracker with a catalogue of labels then
+# refuses at `create-item`, and one whose labels are free-form tags applies it.
+tracker_has_label() {
+  local out err
+  tracker_error=
+  [ -z "$(companion_env TRACKER_PROVIDER)" ] || return 0
+  err=$(mktemp)
+  if ! out=$(gh label list --repo "$1" --search "$2" --limit 100 --json name --jq '.[].name' < /dev/null 2> "$err"); then
+    tracker_error=$(cat "$err")
+    rm -f "$err"
+    return 2
+  fi
+  rm -f "$err"
+  grep -qixF -- "$2" <<< "$out" || return 1
+}
+
 # tracker_create_item [--body-first] <container> <title> <body-file> <marker> [<label>...]: opens an
 # item with the labels, into `tracker_url` (its address) and `tracker_created` (`true`, or `false`
 # when the marker found an earlier item and nothing was written). <marker> is a string the body

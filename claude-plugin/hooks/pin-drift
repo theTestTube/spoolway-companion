@@ -25,10 +25,12 @@
 # never sourced). Typically the directory a pinned plugin writes into, so nothing is written
 # there by a copy older than the pin. Without it the hook only warns.
 #
-# SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK=false (in the environment Claude Code starts in) turns the
-# deny for an older or undecidable install into a warning: writes under the protected path go
-# through, and the user and the agent are told about the drift on each one. Any other value, or
-# none, denies. An install that is merely newer is always a warning, never a deny.
+# SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK=false, a line of the project's `.spoolway/companion.env`,
+# turns the deny for an older or undecidable install into a warning: writes under the protected path
+# go through, and the user and the agent are told about the drift on each one. Any other value, or
+# none, denies. The environment variable of that name opens nothing: a process started long ago
+# can carry a value the person has since removed. An install that is merely newer is always a
+# warning, never a deny.
 #
 # The verdict is recomputed on every call, so the gate lifts as soon as the install matches.
 # A lane whose step does not apply (`scripts/spoolway/applies.sh "$SPOOLWAY_STEP"` exits 1: the
@@ -80,9 +82,25 @@ protected_dir() {
 }
 protected="$(protected_dir)"
 
+# hatch_value: the escape hatch as the project's `.spoolway/companion.env` sets it, the one place
+# that opens it.
+hatch_value() {
+  local value env_file="$project_dir/.spoolway/companion.env"
+  [ -f "$env_file" ] || return 0
+  value="$(grep -E "^$HATCH=" "$env_file" 2>/dev/null | tail -n 1 | cut -d= -f2-)"
+  value="${value%"${value##*[![:space:]]}"}"
+  case $value in \"*\" | \'*\') value=${value:1:${#value}-2} ;; esac
+  printf '%s' "$value"
+}
+HATCH=SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK
 block=true
-[ "${SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK:-}" = false ] && block=false
-warn_note="SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK=false: writes under ${protected:-the protected path}/ are allowed despite the drift, so what is written now may follow a stale plugin."
+[ "$(hatch_value)" = false ] && block=false
+warn_note="$HATCH=false in .spoolway/companion.env: writes under ${protected:-the protected path}/ are allowed despite the drift, so what is written now may follow a stale plugin."
+# A variable that used to open the hatch and no longer does is named, so that it is not silent.
+ignored_note=""
+if [ "$block" = true ] && [ -n "${!HATCH:-}" ] && [ "$(hatch_value)" != "${!HATCH}" ]; then
+  ignored_note="The environment variable $HATCH is ignored: the escape hatch is read from .spoolway/companion.env only."
+fi
 
 ID="$PIN_VERDICT_ID"
 
@@ -141,6 +159,7 @@ session_start() {
   elif [ "$deny" = 1 ]; then
     if [ -n "$protected" ] && [ "$block" = true ]; then
       message+="Writes under $protected/ are denied until it matches."$'\n'
+      [ -z "$ignored_note" ] || message+="$ignored_note"$'\n'
       context+="Do not write into $protected/ until it matches. Write and Edit under $protected/ are denied; do not use Bash or any other tool to write there either. "
     elif [ -n "$protected" ]; then
       message+="$warn_note"$'\n'
@@ -179,7 +198,7 @@ pre_tool_use() {
   [ -n "$drift_lines" ] || return
 
   if [ "$deny" = 1 ] && [ "$block" = true ]; then
-    jq -n --arg reason "Writes under $protected/ are blocked until the installed plugin matches .spoolway/plugin.lock."$'\n'"${drift_lines}${remedy%$'\n'}" '
+    jq -n --arg reason "Writes under $protected/ are blocked until the installed plugin matches .spoolway/plugin.lock."$'\n'"${drift_lines}${remedy%$'\n'}${ignored_note:+$'\n'$ignored_note}" '
       {hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $reason}}'
     return
   fi

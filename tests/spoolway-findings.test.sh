@@ -47,6 +47,7 @@ cat > "$work/bin/gh" <<'FAKE'
 echo "gh $*" >> "$CALLS"
 case "$1 $2" in
   "repo view") [ -n "${GH_FAIL:-}" ] && exit 1; echo example/project ;;
+  "label list") [ -n "${LABEL_FAIL:-}" ] && exit 1; printf '%s\n' "${REPO_LABELS-run-report}" ;;
   "issue list") case "$*" in *weekly*) [ -n "$DIGEST_URL" ] && echo "$DIGEST_URL" ;; esac ;;
   "issue create"|"issue comment")
     while [ $# -gt 0 ]; do [ "$1" = --body-file ] && cp "$2" "$BODY_OUT"; shift; done
@@ -258,6 +259,24 @@ check "file: RUN_REPORT_REPO in companion.env names the report's repository" 'gr
 make_task report
 RUN_REPORT_REPO=example/env run run-report.sh file --urgent "the environment wins"
 check "file: the environment variable wins over companion.env" 'grep "issue create" "$CALLS" | grep -q -- "--repo example/env"' "$(cat "$CALLS")"
+check "file: ...and says so, naming the variable and the file and neither value" \
+  'grep -q "RUN_REPORT_REPO wins over another value in .*/.spoolway/companion.env" "$work/err" && ! grep "wins over" "$work/err" | grep -qE "example/(env|reports)"' "$(cat "$work/err")"
+
+# A repository without the `run-report` label is refused before anything is searched or created.
+refused() { [ $rc -eq 2 ] && ! grep -qE "issue (list|create)" "$CALLS" && [ ! -e "$scratch" ]; }
+for labels in "bug" "run-report-old" ""; do
+  make_task report
+  REPO_LABELS=$labels run run-report.sh file --urgent "the gate is broken"
+  check "file: a repository whose labels are '$labels' is refused, naming it and the setting, with nothing created" \
+    'refused && grep -q "REFUSED: example/reports has no .run-report. label; .*RUN_REPORT_REPO" "$work/err" && grep -qxF "run-report: urgent finding not filed: the gate is broken" "$work/err"' "rc=$rc $(cat "$work/err") $(cat "$CALLS")"
+done
+make_task report
+LABEL_FAIL=1 run run-report.sh file --urgent "the gate is broken"
+check "file: labels that cannot be read are refused, naming the repository and the setting" \
+  'refused && grep -q "REFUSED: could not read the labels of example/reports; .*RUN_REPORT_REPO" "$work/err"' "rc=$rc $(cat "$work/err")"
+make_task report
+REPO_LABELS=Run-Report run run-report.sh file --urgent "another case"
+check "file: the label is matched in any letter case" '[ $rc -eq 0 ] && grep -q "issue create" "$CALLS"' "rc=$rc $(cat "$work/err")"
 
 # --- run-report.sh repo: the Feeding-back intake asks it, bound to no task --------------------
 # run_bare runs a script the way an intake lane does: no SPOOLWAY_TASK_FILE, no SPOOLWAY_TASK.

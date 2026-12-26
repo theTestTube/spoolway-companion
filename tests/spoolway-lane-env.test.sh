@@ -8,7 +8,10 @@
 
 set -u
 # Nothing from the caller's environment: the checks step runs this suite inside a task.
-unset "${!SPOOLWAY_@}"
+unset "${!SPOOLWAY_@}" COMPANION_ENV_FILE RUN_REPORT_REPO FINDINGS_REPO PAGES_DIR PAGES_LOG
+while IFS= read -r name; do
+  case $name in *PIN_DRIFT*) unset "$name" ;; esac
+done < <(compgen -e)
 # The repositories below commit: give them an identity, so the test passes on a machine with none
 # (a CI runner, a fresh container) as well as on a developer's.
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
@@ -115,6 +118,51 @@ printf '{"session_id":"t","cwd":"%s","hook_event_name":"SessionStart"}' "$work/m
   | CLAUDE_PLUGIN_ROOT="$plugin" CLAUDE_ENV_FILE="$envfile" bash "$hook" > "$work/out" 2> "$work/err"
 rc=$?
 check "the hook does nothing outside a lane worktree" '[ "$rc" -eq 0 ] && [ ! -e "$envfile" ]' "rc=$rc $(cat "$work/err")"
+
+# --- lib.sh: a variable that beats the settings file says so -----------------------------------
+
+mkdir -p "$wt/.spoolway"
+printf 'RUN_REPORT_REPO="acme/tracked"\r\nFINDINGS_REPO=acme/same\nPAGES_DIR=pages\nOWNER_LANGUAGE=\n' > "$wt/.spoolway/companion.env"
+
+run_lib "$wt" 'cd "$dir"; RUN_REPORT_REPO=acme/inherited companion_env RUN_REPORT_REPO'
+check "companion_env: standard output holds only the value" '[ "$(cat "$work/out")" = acme/inherited ]' "rc=$rc $(cat "$work/out" "$work/err")"
+check "companion_env: names the variable and the file on standard error" \
+  'grep -qF "RUN_REPORT_REPO" "$work/err" && grep -qF "$wt/.spoolway/companion.env" "$work/err"' "$(cat "$work/err")"
+check "companion_env: never prints a value" '! grep -qE "acme/(inherited|tracked)" "$work/err"' "$(cat "$work/err")"
+run_lib "$wt" 'cd "$dir"; FINDINGS_REPO=acme/same companion_env FINDINGS_REPO'
+check "companion_env: silent when the variable and the file agree" '[ "$(cat "$work/out")" = acme/same ] && [ ! -s "$work/err" ]' "$(cat "$work/err")"
+run_lib "$wt" 'cd "$dir"; companion_env RUN_REPORT_REPO; MATERIALIZING_REPO=acme/env companion_env MATERIALIZING_REPO'
+check "companion_env: silent for the file alone and for the environment alone" \
+  '[ "$(cat "$work/out")" = "$(printf "acme/tracked\nacme/env")" ] && [ ! -s "$work/err" ]' "$(cat "$work/out" "$work/err")"
+
+# --- the SessionStart hook: inherited variables that differ ------------------------------------
+
+# session <dir> [VAR=value]...: the hook as a session in <dir> starts it.
+session() {
+  local dir=$1; shift
+  rm -f "$envfile"
+  printf '{"session_id":"t","cwd":"%s","hook_event_name":"SessionStart"}' "$dir" \
+    | env "$@" CLAUDE_PLUGIN_ROOT="$plugin" CLAUDE_ENV_FILE="$envfile" bash "$hook" > "$work/out" 2> "$work/err"
+  rc=$?
+}
+listed() { jq -r .systemMessage "$work/out" | sed -n 's/^- //p' | tr '\n' ' '; }
+
+session "$wt" RUN_REPORT_REPO=acme/inherited FINDINGS_REPO=acme/same PAGES_DIR=elsewhere \
+  MATERIALIZING_REPO=acme/private SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK=false WIKI_PIN_DRIFT_BLOCK=false
+check "the hook lists each inherited companion or drift variable that differs, and no other" \
+  '[ $rc -eq 0 ] && [ "$(listed)" = "PAGES_DIR RUN_REPORT_REPO SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK WIKI_PIN_DRIFT_BLOCK " ]' "rc=$rc $(cat "$work/out" "$work/err")"
+check "the hook tells the agent too, and prints no value" \
+  'jq -e ".hookSpecificOutput.additionalContext == .systemMessage" "$work/out" > /dev/null && ! grep -qE "acme/|elsewhere|false" "$work/out"' "$(cat "$work/out")"
+check "the hook still writes the lane environment" 'grep -qxF "export SPOOLWAY_TASK=t1" "$envfile"'
+session "$wt" FINDINGS_REPO=acme/same
+check "the hook prints nothing when no variable differs" '[ $rc -eq 0 ] && [ ! -s "$work/out" ]' "$(cat "$work/out" "$work/err")"
+session "$wt" COMPANION_ENV_FILE="$work/other.env"
+check "the hook lists COMPANION_ENV_FILE when it replaces the tracked file" '[ "$(listed)" = "COMPANION_ENV_FILE " ]' "$(cat "$work/out" "$work/err")"
+session "$wt" COMPANION_ENV_FILE="$wt/.spoolway/companion.env"
+check "the hook says nothing when COMPANION_ENV_FILE names the tracked file" '[ ! -s "$work/out" ]' "$(cat "$work/out")"
+session "$work/main" RUN_REPORT_REPO=acme/inherited WIKI_PIN_DRIFT_BLOCK=false
+check "the hook lists nothing outside a lane" '[ $rc -eq 0 ] && [ ! -s "$work/out" ]' "$(cat "$work/out")"
+rm -rf "$wt/.spoolway"
 
 # --- the prompts carry the preamble -----------------------------------------------------------
 

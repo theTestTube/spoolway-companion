@@ -169,11 +169,13 @@ denied "env wins: Write under the environment's path is denied"
 out="$(write_input Write "$project/.wiki/a.md" | PIN_DRIFT_PROTECTED=pages CLAUDE_PROJECT_DIR="$project" CLAUDE_CONFIG_DIR="$config" bash "$hook" pre-tool-use)"; status=$?
 expect_silent "env wins: Write under the file's path passes"
 
-# 9. SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK=false: an older or undecidable install warns under the
-# protected path, never denies. A newer install is a warning with or without the switch.
+# 9. SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK=false in .spoolway/companion.env: an older or
+# undecidable install warns under the protected path, never denies. A newer install is a warning
+# with or without the switch. The environment variable opens nothing.
+hatch() { printf 'PIN_DRIFT_PROTECTED=.wiki/\nSPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK=%s\n' "$1" > "$project/.spoolway/companion.env"; }
 setup warn
 installed 0.0.9
-export SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK=false
+hatch false
 run pre-tool-use "$(write_input Write "$project/.wiki/concepts/a.md")"
 expect_jq "warn: an older install is warned, not denied, and says writes are allowed" \
   '(.hookSpecificOutput.permissionDecision == null) and (.hookSpecificOutput.additionalContext | contains("are allowed")) and (.systemMessage | contains("claude plugin update"))'
@@ -186,9 +188,28 @@ lock_version 0.1.0
 installed 0.2.0
 run pre-tool-use "$(write_input Write "$project/.wiki/concepts/a.md")"; warned "warn: a newer install warns whatever the switch"
 installed 0.0.9
-run pre-tool-use "$(write_input Write "$project/.wiki/concepts/a.md")"; warned "block default: with the switch off an older install is warned"
+export SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK=true
+run pre-tool-use "$(write_input Write "$project/.wiki/concepts/a.md")"; warned "hatch: the file opens it whatever the environment says"
+hatch '"false"'
+run pre-tool-use "$(write_input Write "$project/.wiki/concepts/a.md")"; warned "hatch: a quoted value in the file opens it"
+export SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK=false
+for value in "" true; do
+  hatch "$value"
+  run pre-tool-use "$(write_input Write "$project/.wiki/concepts/a.md")"
+  expect_jq "hatch: the environment alone does not open it (file '$value'), and the deny says it is ignored" \
+    '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("is ignored") and contains(".spoolway/companion.env"))'
+done
+run session-start
+expect_jq "hatch: session start says the variable is ignored and names the file" \
+  '.systemMessage | contains("is ignored") and contains(".spoolway/companion.env")'
+printf 'SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK=false\n' > "$work/other.env"
+out="$(write_input Write "$project/.wiki/a.md" | COMPANION_ENV_FILE="$work/other.env" CLAUDE_PROJECT_DIR="$project" CLAUDE_CONFIG_DIR="$config" bash "$hook" pre-tool-use)"; status=$?
+denied "hatch: COMPANION_ENV_FILE does not redirect it"
 unset SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK
-run pre-tool-use "$(write_input Write "$project/.wiki/concepts/a.md")"; denied "block default: without the switch an older install is denied"
+hatch ""
+run pre-tool-use "$(write_input Write "$project/.wiki/concepts/a.md")"
+expect_jq "block default: without the switch an older install is denied, with no note" \
+  '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("ignored") | not)'
 
 # 10. A write inside a bump's own checkout is judged by the lock that checkout carries.
 installed 0.0.9

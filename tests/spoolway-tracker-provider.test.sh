@@ -634,6 +634,16 @@ run_merge
 check "merge, citation-discovery unverified: the run report is not closed, and the declaration is named" \
   '[ $rc -eq 0 ] && ! closed 3 && closed 11 && grep -q "citation-discovery" "$work/out"' "$(mrep)"
 fail_op list-citations fail-unsupported
+# A `companion_env` warning comes first on standard error: it is shown, and is not the reason.
+report_setup r4w
+set_declarations '{"citation-discovery":"unverified"}'
+printf 'TRACKER_PROVIDER=false\n' > "$COMPANION_ENV_FILE"
+run_merge
+: > "$COMPANION_ENV_FILE"
+check "merge, an inherited TRACKER_PROVIDER: the reason a run report stays open is the tracker's, not the warning" \
+  '[ $rc -eq 0 ] && ! closed 3 && grep -q "so it is not closed: tracker: citation-discovery" "$work/out" && ! grep -q "so it is not closed: companion_env" "$work/out"' "$(mrep)"
+check "merge, an inherited TRACKER_PROVIDER: the warning is still on standard error" \
+  'grep -q "^companion_env: the environment variable TRACKER_PROVIDER wins" "$work/err"' "$(mrep)"
 set_declarations '{}'
 report_setup r5
 fail_op list-citations fail-unsupported

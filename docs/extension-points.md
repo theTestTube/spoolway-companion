@@ -24,7 +24,8 @@ Every consumer-specific thing takes one of four forms, and only these four:
    verbatim in the task document; the companion's scripts and prompts read it, and so may the
    consumer's scripts. `repos` is the main one (see [multi-repo.md](multi-repo.md)).
 3. **A per-consumer value is one `KEY=value` line in `.spoolway/companion.env`**, and an
-   environment variable of the same name wins. This is for values that are the same for every
+   environment variable of the same name wins; `companion_env` says so when the two differ, and so does
+   the lane-env hook. This is for values that are the same for every
    task of the project: where reports go, where pages live.
 4. **A tracker operation is served by a slot.** The pipelines read and change issues through a fixed
    set of neutral operations, each with a stable id ([tracker-slot.md](tracker-slot.md)). An
@@ -40,7 +41,9 @@ in the environment of the machine that runs the dispatcher.
 
 How the shipped `lib.sh` reads a key (`companion_env <KEY> [<default>]`):
 
-- An environment variable of that name wins, but only when it is set **and not empty**.
+- An environment variable of that name wins, but only when it is set **and not empty**. When the
+  file sets another value, one line on standard error names the variable and the file, never
+  either value; standard output holds the value alone.
 - Otherwise the **last** line starting `KEY=` in the file gives the value: the text after the
   first `=`, with a trailing carriage return and trailing blanks taken off, then one pair of
   surrounding single or double quotes. Quote a value whose trailing blank matters.
@@ -55,16 +58,17 @@ How the shipped `lib.sh` reads a key (`companion_env <KEY> [<default>]`):
   is the key's own, in the table below: some steps pass at once, some fall back to the run's own
   repository, none falls back to a repository or path the companion names.
 
-The `pin-drift` hook has its own, smaller reader for its one key: the environment variable when not
-empty, else the last `PIN_DRIFT_PROTECTED=` line of `.spoolway/companion.env` in the project
+The `pin-drift` hook has its own, smaller reader. For `PIN_DRIFT_PROTECTED`: the environment variable
+when not empty, else the last `PIN_DRIFT_PROTECTED=` line of `.spoolway/companion.env` in the project
 directory, trailing blanks, a leading `./` and a trailing `/` taken off. It does not follow
 `COMPANION_ENV_FILE` and does not strip quotes, so write that value unquoted.
 
 The hook's escape hatch, `SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK=false`, is read from the
-environment only, never from `companion.env`: set it in the environment Claude Code (or the
-spoolway dispatcher that starts its lanes) starts in, so a lane whose branch carries an older lock
-is not denied writes while the installed plugin is older than the lock or cannot be ordered. An
-install that is merely newer is always a warning, never a deny. Any other value, or none, denies.
+project's `.spoolway/companion.env` alone: it does not follow `COMPANION_ENV_FILE`. The environment variable of that name no longer opens it, since a dispatcher
+or a terminal server started long ago can carry a value the person has since removed; a session
+that carries it is told that it is ignored. A lane whose branch carries an older lock takes the
+line in that branch's file. An install that is merely newer is always a warning, never a deny.
+Any other value, or none, denies.
 
 ### Keys the shipped scripts read
 
@@ -76,7 +80,8 @@ install that is merely newer is always a warning, never a deny. Any other value,
 | `PAGES_COMPILE_PATTERN` | `pins.sh` | the `sed` pattern that, at the start of a log line the branch added, precedes the compiled page names | `## \[[0-9-]*\] compile \| ` (quote it in the file: it ends in a blank) |
 | `PAGES_COMMIT_PREFIX` | `pins.sh` | the subject prefix of the pin commit | `docs(pages):` |
 | `PIN_DRIFT_PROTECTED` | `hooks/pin-drift` | the path under which `Write` and `Edit` are denied while the installed plugin does not match `.spoolway/plugin.lock` (its version is older than the lock's, or the two cannot be ordered) | no denial; the drift warning still shows |
-| `RUN_REPORT_REPO` | `run-report.sh`, the Feeding-back intake (through `run-report.sh repo`) | the report repository, named `[HOST/]OWNER/REPO` as `gh --repo` takes it (a name, not a path or a URL), that run reports are filed in and read from | the run repository, as `gh` reads it from the checkout (`SPOOLWAY_REPO` when set); the step fails when `gh` cannot tell |
+| `SPOOLWAY_COMPANION_WIKI_PIN_DRIFT_BLOCK` | `hooks/pin-drift` | `false` turns the deny of an older or undecidable install into a warning; read from the tracked file only | the deny stands |
+| `RUN_REPORT_REPO` | `run-report.sh`, the Feeding-back intake (through `run-report.sh repo`) | for run reports only, no other kind of feedback: the report repository, named `[HOST/]OWNER/REPO` as `gh --repo` takes it (a name, not a path or a URL), that run reports are filed in and read from | the run repository, as `gh` reads it from the checkout (`SPOOLWAY_REPO` when set); the step fails when `gh` cannot tell. on GitHub, `run-report.sh file` refuses a repository that has no `run-report` label before it creates anything. With `TRACKER_PROVIDER` nothing is checked first: a tracker with a catalogue of labels refuses it at `create-item`, and one whose labels are free-form tags applies the label, so the report is created there |
 | `OWNER_LANGUAGE` | the prompts that ask the owner (`developing-dod`, `architecting-chart`, `architecting-resolve`, `materializing-grill`, `feeding-back-architecture`) | the language and regional variety a lane writes its questions in, as plain words; issues, comments, pull requests and code stay in English | `Spanish from Spain, with no Rioplatense forms` |
 | `FINDINGS_REPO` | `findings.sh` | the repository, named `[HOST/]OWNER/REPO` as above, that holds the open "Weekly digest" issue | the run repository, as above; the step refuses when `gh` cannot tell |
 | `DEVELOPING_PIPELINE` | `materializing-drafts.sh` | the consumer's name for the Developing pipeline it takes in `.spoolway/types.subset`; a draft whose `pipeline:` is another name is refused | `developing` |
