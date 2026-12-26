@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Session-facts hook.
+#
+# On SessionStart, in a checkout with `.spoolway/`, prints where the session is, as plain text that
+# Claude Code adds to the context: at most eight lines.
+#
+#   spoolway session facts
+#   path: <the session's current directory>
+#   branch: <branch> | detached HEAD at <commit>
+#   registered checkout: <the checkout spoolway holds this project's state for>
+#   lane: task <id>, step <stage>                      (in a lane worktree only)
+#   dispatcher: running since <time> | stopped
+#   pin: match | install newer | install older | undecidable
+#
+# Elsewhere it prints nothing. It reports and never repairs: it writes nothing and always exits 0.
+# A fact that cannot be read (a missing tool or lock, a call that fails or outlasts its limit) is
+# `unknown`. The drift remedy is `pin-drift`'s and the inherited variables are `lane-env`'s, so
+# neither is repeated here.
+
+set -u
+
+# The seconds one external call may take, well within the hook's timeout in hooks.json.
+LIMIT=3
+
+# bounded <command>...: the command's output and status under the limit. Every external command
+# runs through it; its stdin is closed unless the caller gives it a here-string. Fails
+# when there is no `timeout` to limit it with, so that nothing runs unbounded. The output is read up
+# to a NUL, not to the end of the pipe: a child that outlives a killed command holds the pipe open,
+# and some `timeout`s (uutils) kill the command alone.
+bounded() {
+  command -v timeout >/dev/null 2>&1 || return 127
+  local out="" status=""
+  {
+    IFS= read -r -d '' -t $((LIMIT + 2)) out
+    IFS= read -r -d '' -t 1 status
+  } < <(timeout -k 1 "$LIMIT" "$@" 2>/dev/null; printf '\0%s\0' "$?")
+  printf '%s' "$out"
+  return "${status:-124}"
+}
+
+input=""
+IFS= read -r -d '' -t "$LIMIT" input
+exec </dev/null
+cwd="$(bounded jq -r '.cwd // empty' <<<"$input")"
+[ -n "$cwd" ] || cwd=$PWD
+
+# The checkout is the nearest directory with a `.git`, found without git so that a missing or
+# hanging git costs one fact and not the block.
+root=$cwd
+while [ -n "$root" ] && [ ! -e "$root/.git" ]; do
+  case $root in */*) root=${root%/*} ;; *) root="" ;; esac
+done
+[ -n "$root" ] && [ -d "$root/.spoolway" ] || exit 0
+# `~/.spoolway` is spoolway's own state, not a project's: a home under git is no checkout of one.
+[ "$root/.spoolway" -ef "${HOME:-}/.spoolway" ] && exit 0
+
+here="${BASH_SOURCE[0]%/*}"
+types="$here/../spoolway/types/scripts/spoolway"
+branch="$(bounded git -C "$root" symbolic-ref --short -q HEAD)"
+case $? in
+  0) ;;
+  1) commit="$(bounded git -C "$root" rev-parse --short HEAD)" && branch="detached HEAD at $commit" || branch="" ;;
+  *) branch="" ;;
+esac
+
+# A lane's home sits two levels above its worktree, and its project.toml names the registered
+# checkout. Elsewhere spoolway stamps that path into the repository's common git directory.
+task="" home="" registered=""
+case $root in
+  */worktrees/task-*)
+    task=${root##*/task-}
+    home=${root%/worktrees/*}
+    registered="$(bounded sed -n 's/^root[[:space:]]*=[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$home/project.toml")"
+    registered=${registered##*$'\n'} ;;
+esac
+if [ -z "$task" ]; then
+  common="$(bounded git -C "$root" rev-parse --git-common-dir)"
+  case $common in '' | /*) ;; *) common="$root/$common" ;; esac
+  [ -n "$common" ] && [ -r "$common/spoolway-root" ] && registered="$(bounded head -n 1 "$common/spoolway-root")"
+fi
+
+step=""
+if [ -n "$task" ]; then
+  file="$home/queue/$task.md"
+  [ -f "$file" ] || file="$home/archive/$task.md"
+  [ -f "$file" ] && step="$(bounded "$BASH" -c '. "$1" && frontmatter_value "$2" stage' _ "$types/lib.sh" "$file")"
+fi
+
+# `queue list` answers with the dispatcher's pid, or null when none runs. A checkout with no
+# registered path is never handed to spoolway, which may write state for one it does not know.
+dispatcher=unknown
+if [ -n "$registered" ] && list="$(bounded spoolway -C "$registered" --json queue list)" \
+  && pid="$(bounded jq -er 'if has("dispatcher_pid") then .dispatcher_pid // "none" else empty end' <<<"$list")"; then
+  if [ "$pid" = none ]; then
+    dispatcher=stopped
+  else
+    # A `ps` that fails says nothing about the process: only a pid no signal reaches is gone.
+    if since="$(LC_ALL=C bounded ps -o lstart= -p "$pid")" && [ -n "$since" ]; then
+      dispatcher="running since $(LC_ALL=C bounded date -d "$since" '+%Y-%m-%d %H:%M' || printf '%s' "$since")"
+    elif kill -0 "$pid" 2>/dev/null; then
+      dispatcher="running since unknown"
+    else
+      dispatcher=stopped
+    fi
+  fi
+fi
+
+# The module answers `undecidable` for a missing lock or tool too: here those are `unknown`. It is
+# run as a command, so that the limit covers its `jq`.
+pin=unknown
+lock="$root/.spoolway/plugin.lock"
+have=1
+for tool in jq sed head sort tail; do command -v "$tool" >/dev/null 2>&1 || have=""; done
+if [ -f "$lock" ] && [ -n "$have" ]; then
+  verdict="$(bounded "$BASH" "$types/pin-verdict.sh" "${CLAUDE_CONFIG_DIR:-${HOME:-}/.claude}/plugins/installed_plugins.json" "$lock")" \
+    && pin=$verdict
+fi
+
+printf 'spoolway session facts\n'
+printf 'path: %s\n' "$cwd"
+printf 'branch: %s\n' "${branch:-unknown}"
+printf 'registered checkout: %s\n' "${registered:-unknown}"
+[ -z "$task" ] || printf 'lane: task %s, step %s\n' "$task" "${step:-unknown}"
+printf 'dispatcher: %s\n' "$dispatcher"
+printf 'pin: %s\n' "$pin"
+exit 0
