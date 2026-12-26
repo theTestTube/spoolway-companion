@@ -731,8 +731,10 @@ close_run_reports() {
     sources=$(tracker_citers "$report" 2> "$cite_err") || rc=$?
     if [ "$rc" = 2 ]; then
       open_targets+=("its cross-references (could not be read)")
-      echo "merge: the cross-references of the run report $report were not read, so it is not closed: $(head -n 1 "$cite_err")"
+      # A `companion_env` warning is not the reason: the first other line is.
+      echo "merge: the cross-references of the run report $report were not read, so it is not closed: $(grep -v '^companion_env: the environment' "$cite_err" | head -n 1)"
     fi
+    grep '^companion_env: the environment' "$cite_err" | sort -u >&2 || true
     rm -f "$cite_err"
     while IFS=$'\t' read -r sstate src _; do
       [ -n "$src" ] && [ "$src" != "$ticket" ] || continue

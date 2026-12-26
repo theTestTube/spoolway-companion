@@ -134,6 +134,7 @@ pr_url=https://github.com/$repo/pull/$pull
 issue_url=https://github.com/$repo/issues/$issue
 
 check repo-view "repo view" repo view "$repo" --json "$(fields repo-view)"
+check label-list "label list" label list --repo "$repo" --search "$list_label" --limit 100 --json "$(fields label-list)"
 check pr-view "pr view" pr view "$pr_url" --json "$(fields pr-view)"
 check pr-view-closing "pr view" pr view "$pr_url" --json "$(fields pr-view-closing)"
 check pr-list "pr list" pr list --repo "$repo" --head "$pull_head" --state merged --json "$(fields pr-list)"

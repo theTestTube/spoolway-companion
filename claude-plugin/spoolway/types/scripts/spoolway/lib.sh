@@ -3,22 +3,65 @@
 
 # companion_env <key> [<default>]: a consumer setting. The environment variable of that name wins;
 # else the last `<key>=<value>` line of `.spoolway/companion.env` at the root of the checkout the
-# caller runs in (COMPANION_ENV_FILE names another file). The file is read with grep, never
-# sourced, so it runs nothing: a value is the text after the first `=`, with a trailing carriage
-# return or blank and one pair of surrounding quotes taken off. Prints the default, or nothing,
-# when neither sets the key; a step that needs the key is then a no-op.
+# caller runs in (COMPANION_ENV_FILE names another file). Prints the default, or nothing, when
+# neither sets the key; a step that needs the key is then a no-op. A variable that beats another
+# value of the file is named on standard error with the file, never either value: standard output
+# is the value alone.
 companion_env() {
-  local key=$1 default=${2:-} file value=
+  local key=$1 default=${2:-} file value
   case $key in '' | *[!A-Za-z0-9_]* | [0-9]*) echo "companion_env: \`$key\` is no key name" >&2; return 64 ;; esac
-  if [ -n "${!key:-}" ]; then printf '%s\n' "${!key}"; return 0; fi
   file=${COMPANION_ENV_FILE:-$(git rev-parse --show-toplevel 2> /dev/null || pwd)/.spoolway/companion.env}
-  if [ -f "$file" ]; then
-    value=$(grep -E "^$key=" "$file" 2> /dev/null | tail -n 1 | cut -d= -f2-) || true
-    value=${value%$'\r'}
-    value="${value%"${value##*[![:space:]]}"}"
-    case $value in \"*\" | \'*\') value=${value:1:${#value}-2} ;; esac
+  value=$(companion_file_value "$file" "$key")
+  if [ -n "${!key:-}" ]; then
+    if [ -n "$value" ] && [ "$value" != "${!key}" ]; then
+      echo "companion_env: the environment variable $key wins over another value in $file" >&2
+    fi
+    printf '%s\n' "${!key}"
+    return 0
   fi
   printf '%s\n' "${value:-$default}"
+}
+
+# companion_file_value <file> <key>: what the settings file itself sets, or nothing. The file is
+# read with grep, never sourced, so it runs nothing: a value is the text after the first `=` of the
+# last `<key>=` line, with a trailing carriage return or blank and one pair of surrounding quotes
+# taken off.
+companion_file_value() {
+  local value
+  [ -f "$1" ] || return 0
+  value=$(grep -E "^$2=" "$1" 2> /dev/null | tail -n 1 | cut -d= -f2-) || true
+  value=${value%$'\r'}
+  value="${value%"${value##*[![:space:]]}"}"
+  case $value in \"*\" | \'*\') value=${value:1:${#value}-2} ;; esac
+  printf '%s' "$value"
+}
+
+# inherited_settings <dir>: the names, one per line, of the environment variables that differ from
+# `.spoolway/companion.env` of the checkout <dir> is in: each key the file sets (COMPANION_ENV_FILE
+# names another file) whose variable is set, not empty and another value, and each variable whose
+# name holds PIN_DRIFT that the tracked file sets otherwise or not at all (the pin-drift hook reads
+# the tracked file whatever COMPANION_ENV_FILE says). A key that is no drift variable and lives in
+# the environment alone differs from nothing: private values are kept there. COMPANION_ENV_FILE
+# itself is listed when it names another file than the tracked one, since it replaces every setting.
+inherited_settings() {
+  local root file tracked key
+  root=$(git -C "$1" rev-parse --show-toplevel 2> /dev/null) || root=$1
+  tracked=$root/.spoolway/companion.env
+  file=${COMPANION_ENV_FILE:-$tracked}
+  {
+    if [ "$file" != "$tracked" ] && ! [ "$file" -ef "$tracked" ]; then echo COMPANION_ENV_FILE; fi
+    if [ -f "$file" ]; then
+      while IFS= read -r key; do
+        case $key in *PIN_DRIFT*) continue ;; esac
+        if [ -n "${!key:-}" ] && [ "${!key}" != "$(companion_file_value "$file" "$key")" ]; then echo "$key"; fi
+      done < <(sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$file")
+    fi
+    while IFS= read -r key; do
+      case $key in
+        *PIN_DRIFT*) if [ -n "${!key:-}" ] && [ "${!key}" != "$(companion_file_value "$tracked" "$key")" ]; then echo "$key"; fi ;;
+      esac
+    done < <(compgen -e)
+  } | sort -u
 }
 
 # frontmatter_list <file> <key>: each item of the frontmatter list `key`, one per line, unquoted.
