@@ -22,6 +22,8 @@ The project's vocabulary is in [GLOSSARY.md](GLOSSARY.md).
   - `skills/setup/` (`/spoolway-companion:setup`) sets a consumer up for the companion, moves it
     to a new companion revision, or reviews and drafts the move of spoolway itself to another
     release.
+  - `skills/unblock/` (`/spoolway-companion:unblock [<task>]`) says why a task stopped and who acts
+    next, read-only.
   - `skills/spoolway-repair/` (`/spoolway-companion:spoolway-repair <task-id>`) repairs a stuck task.
   - `skills/gh-report/` (`/spoolway-companion:gh-report owner/repo ...`) writes one HTML page of issue
     line charts (created and open, 2 weeks and 3 months) for a list of repositories, plus one small
@@ -227,6 +229,18 @@ rollback first proposes unqueueing every task and stops unless the person opts i
 install, the dispatcher, the `sync` and the reload stay the person's. Its mechanical half is
 `skills/setup/setup.sh` (`detect`, `plan`, `apply`, `labels`, `bump`); a consumer that
 takes Materializing gets its five `materializing-*` scripts with the types.
+
+**`/spoolway-companion:unblock [<task>]`**, which a person, a session or a pipeline step can start,
+says why a task stopped, quoting the output that stopped it, and gives the next actor (`claude` or
+`human`), the exact command or action and how to verify it. With no task it covers every stopped
+task of the project. It changes nothing and asks nothing. Its facts come from `stopped.sh`,
+`pin-verdict.sh`, `spoolway queue route` and, for a task on `blocked`, `repair.sh diagnose`; a doomed
+task is handed to `spoolway-repair`. Its own script, `skills/unblock/probe.sh <project> [<dispatcher
+pid>]`, prints the two pin-drift variables, and nothing else of any environment, as the caller, the
+dispatcher and the terminal session manager (`herdr` or `tmux`) hold them, and whether the dispatcher
+started, or last loaded, before the newest pipeline, `config.toml` or override file. It reads Linux
+`/proc` and needs `bash`, `jq`, `pgrep`, `ps`, `timeout` and `spoolway` 0.19.0.
+`tests/spoolway-unblock.test.sh` runs it offline.
 
 **`/spoolway-companion:spoolway-repair <task-id>`**, which only a person can start, diagnoses a doomed spoolway task, salvages what cleanup would destroy, and advances or retreats it with the person. has no description and is hidden from the model, so a session that
 never invokes it carries no trace of it. Its mechanical reads live in
