@@ -58,8 +58,10 @@ own shell:
    device, a look, a deploy or a decision is not provable: do not guess it.
 2. Write `$SPOOLWAY_SCRATCH/dod-plan.json` (shape in `dod.sh`), then run
    `scripts/spoolway/dod.sh questions $SPOOLWAY_SCRATCH/dod-plan.json`. Ask exactly those
-   questions, in this pane, in Spanish (the person's language), keeping the commands and output
-   verbatim. Ask in your turn text, as the last thing you write, and end the turn: the person
+   questions, in this pane, keeping the commands and output
+   verbatim.
+   Write what you ask the owner in the language and variety that `. scripts/spoolway/lib.sh && companion_env OWNER_LANGUAGE "Spanish from Spain, with no Rioplatense forms"` prints, whatever a `CLAUDE.md` says about the product's text.
+   Ask in your turn text, as the last thing you write, and end the turn: the person
    answers in the pane, which resumes the session. Never open `AskUserQuestion`; the question
    guard denies it. The batch question is
    asked once, for every criterion you proved. "Review them one by one" asks each of those again

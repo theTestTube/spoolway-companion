@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The prompts of the steps that interview the owner ask in the turn text and never through
 # AskUserQuestion, which the consumer's question guard denies; architecting-resolve reads `stage:`
-# before each round of tracker writes. Usage: tests/spoolway-owner-wait.test.sh
+# before each round of tracker writes. Each also sets the language of its questions from
+# OWNER_LANGUAGE. Usage: tests/spoolway-owner-wait.test.sh
 
 set -u
 
@@ -26,6 +27,24 @@ for p in developing-dod architecting-chart architecting-resolve materializing-gr
 done
 check "feeding-back-architecture says never to use AskUserQuestion, in the interview or outside it" \
   'grep -qF "Never use AskUserQuestion, in the interview or outside it" "$prompts/feeding-back-architecture/PROMPT.md"'
+
+# The sentence that sets the language of a question, the same in each prompt.
+language='Write what you ask the owner in the language and variety that `. scripts/spoolway/lib.sh && companion_env OWNER_LANGUAGE "Spanish from Spain, with no Rioplatense forms"` prints, whatever a `CLAUDE.md` says about the product'"'"'s text.'
+for p in developing-dod architecting-chart architecting-resolve materializing-grill feeding-back-architecture; do
+  check "$p sets the language of its questions" 'grep -qF -- "$language" "$prompts/$p/PROMPT.md"'
+done
+# What the sentence's command prints, with no key and with a consumer's own.
+call=${language#*'that `'}
+call=${call%%'` prints'*}
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/scripts/spoolway"
+cp "$repo/claude-plugin/spoolway/types/scripts/spoolway/lib.sh" "$work/scripts/spoolway/lib.sh"
+asked() { (cd "$work" && env -u OWNER_LANGUAGE COMPANION_ENV_FILE="$work/env" bash -c "$call" </dev/null); }
+: > "$work/env"
+check "with no key the language is Spanish from Spain" '[ "$(asked)" = "Spanish from Spain, with no Rioplatense forms" ]'
+echo 'OWNER_LANGUAGE=French' > "$work/env"
+check "a consumer's OWNER_LANGUAGE wins" '[ "$(asked)" = "French" ]'
 
 r="$prompts/architecting-resolve/PROMPT.md"
 check "resolve reads stage: in the task file before each round of tracker writes" \
