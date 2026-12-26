@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run reports: a run files one issue only when an objective signal crosses its threshold. The
 # issue goes to RUN_REPORT_REPO, from the environment or `.spoolway/companion.env`, else to the
-# run's own repository (`run_report_repo` in lib.sh).
+# run's own repository (`run_report_repo` in lib.sh). The setting is for run reports only, and
+# `file` refuses a repository without the `run-report` label before it creates anything.
 #
 #   run-report.sh signals <thresholds>   the `signals` command step. Measures the run against the
 #                                        thresholds the pipeline file passes, and leaves a verdict
@@ -348,6 +349,22 @@ file_report() {
     exit 2
   fi
 
+  # A repository whose catalogue lacks the report label takes no report: nothing is created there.
+  # Where the tracker cannot be asked, `tracker_has_label` says yes and the create decides.
+  local setting="it is the repository of RUN_REPORT_REPO (the environment or .spoolway/companion.env), else the run's own"
+  local has=0 why
+  tracker_has_label "$REPORT_REPO" "$REPORT_LABEL" || has=$?
+  if [ "$has" != 0 ]; then
+    why="$REPORT_REPO has no \`$REPORT_LABEL\` label"
+    if [ "$has" != 1 ]; then
+      why="could not read the labels of $REPORT_REPO"
+      printf '%s\n' "$tracker_error" >&2
+    fi
+    echo "REFUSED: $why; $setting" >&2
+    [ -n "$urgent" ] && echo "run-report: urgent finding not filed: $urgent" >&2
+    exit 2
+  fi
+
   local existing
   if ! tracker_find_by_body "$REPORT_REPO" "$REPORT_LABEL" "$run"; then
     echo "REFUSED: could not read $REPORT_REPO to check for an earlier report: $tracker_error" >&2
@@ -384,7 +401,7 @@ file_report() {
   # A provider that can key a create by this marker does not open two reports for a run. The marker is not the bare run id:
   # other items of the run (the next digest) name it too, and would be taken for the report.
   if ! tracker_create_item "$REPORT_REPO" "run report: $pipeline · $task · $run" "$body" "spoolway-run-report: $run" "${labels[@]}"; then
-    echo "REFUSED: $REPORT_REPO did not take the report: $tracker_error" >&2
+    echo "REFUSED: $REPORT_REPO did not take the report: $tracker_error; $setting" >&2
     exit 2
   fi
   url=$tracker_url

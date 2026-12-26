@@ -234,7 +234,8 @@ note() {
 }
 
 # err_line: the first line the tracker last said, for a note.
-err_line() { head -1 "$err" 2> /dev/null | cut -c1-200 || true; }
+# A `companion_env` warning is not the error: the first other line is.
+err_line() { grep -v '^companion_env: the environment' "$err" 2> /dev/null | head -1 | cut -c1-200 || true; }
 
 URGENT_LABELS=(P1-high bug)
 CLOSING_MARK='<!-- spoolway-feeding-back-closing -->'
@@ -263,9 +264,12 @@ close_report() {
 report_repo() {
   local repo
   if ! repo=$(run_report_repo 2> "$err") || [ -z "$repo" ]; then
+    grep '^companion_env: the environment' "$err" >&2
     echo "feeding-back: $(err_line)" >&2
     return 1
   fi
+  # What it said on success is a warning about a setting: the person reads it.
+  cat "$err" >&2
   echo "$repo"
 }
 

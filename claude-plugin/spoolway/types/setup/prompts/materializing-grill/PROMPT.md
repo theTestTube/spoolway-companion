@@ -66,6 +66,7 @@ own shell:
   Answer from the code, the pages and the issues whatever they can answer, and ask only the rest.
 - Ask each question in your turn text, as the last thing you write, and end the turn: the owner's
   answer resumes the session. Never open `AskUserQuestion`; the owner's question guard denies it.
+  Write what you ask the owner in the language and variety that `. scripts/spoolway/lib.sh && companion_env OWNER_LANGUAGE "Spanish from Spain, with no Rioplatense forms"` prints, whatever a `CLAUDE.md` says about the product's text.
   Nothing wakes you. If a reminder from the dispatcher arrives while you wait, it is not the owner's answer: do not
   report, keep waiting, and leave one handoff note at the end, "quiet-lane reminder: <its text>,
   at <time>".

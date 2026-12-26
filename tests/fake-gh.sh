@@ -22,6 +22,7 @@
 #   <key>.status (the merge poll's status), <key>.lands (it merges all the same),
 #   <key>.unreadable, <key>.closefail, <key>.timeline.fail; `api-fail` (sub-issues),
 #   `issue-list.run-report`, `issue-list.digests`, `issue-list.open`, `issue-list.fail`;
+#   `label-list` (the repository's labels; unsaid, it holds `run-report`), `label-list.fail`;
 #   `pr-<directory key>-<state>-<branch>` (the URL `gh pr list` finds from that directory).
 
 state=${FAKE_GH_STATE:?} fixtures=${FAKE_GH_FIXTURES:?}
@@ -172,6 +173,13 @@ case "${pos[0]:-} ${pos[1]:-}" in
     emit "$(jq -cn --argjson v "$values" --arg f "$fields" \
       '[$v[] | ({labels: [], stateReason: "", title: "", createdAt: "", url: ""} + .) as $o
         | reduce ($f | split(",") | sort[]) as $k ({}; .[$k] = $o[$k])]')" ;;
+  "label list")
+    route="label list"
+    [ ! -f "$state/label-list.fail" ] || { echo "HTTP 404: Not Found" >&2; exit 1; }
+    values=$(read_or "$state/label-list" '[{"name": "run-report"}]')
+    guard "$(captured label-list)" "$values"
+    [ "$fields" = name ] || miss "--json $fields"
+    emit "$values" ;;
   "issue comment")
     route="issue comment"
     fixture issue-comment

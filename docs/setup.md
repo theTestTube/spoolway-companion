@@ -39,7 +39,8 @@ It asks, in order, one topic at a time, proposing an answer from what it found:
    the skill that writes them when it does not.
 4. **Destinations**: `RUN_REPORT_REPO`, `FINDINGS_REPO`, and the repository Materializing opens
    tickets in. A private destination stays out of the tracked file, in the dispatcher machine's
-   environment.
+   environment. `RUN_REPORT_REPO` is for run reports only, and its repository must have the
+   `run-report` label.
 5. **Pages**: the `PAGES_*` keys, and whether to install a page write path such as llm-wiki.
 6. **Scripts**: `checks.sh` (with the commands the user's CI runs), `handover.sh` and the
    `extra-*` scripts, each written from a template as a starting point for the consumer to finish.
