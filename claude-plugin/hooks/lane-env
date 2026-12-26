@@ -6,7 +6,12 @@
 # usage-limit stop can lose them, and an empty SPOOLWAY_SCRATCH resolves to `/`. On SessionStart
 # this hook infers them from the worktree path and writes them to CLAUDE_ENV_FILE, which Claude
 # Code sources into the lane's Bash tool. It does nothing outside a lane worktree, and keeps any
-# value already set. It never blocks the session: every path exits 0.
+# value already set.
+#
+# In a lane it also lists, by name and never by value, each inherited companion or drift variable
+# that differs from `.spoolway/companion.env` (`inherited_settings` in lib.sh): a process started
+# long ago can carry a value the person has since removed. Nothing is printed when none differs.
+# It never blocks the session: every path exits 0.
 
 set -u
 
@@ -20,6 +25,12 @@ root="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 
 env="$(lane_env "$cwd")" || exit 0
 [ -n "$env" ] || exit 0
-[ -n "${CLAUDE_ENV_FILE:-}" ] || exit 0
-printf '%s\n' "$env" >> "$CLAUDE_ENV_FILE"
+[ -z "${CLAUDE_ENV_FILE:-}" ] || printf '%s\n' "$env" >> "$CLAUDE_ENV_FILE"
+
+names="$(inherited_settings "$cwd")"
+[ -n "$names" ] || exit 0
+command -v jq >/dev/null 2>&1 || exit 0
+message="spoolway-companion: these inherited environment variables differ from .spoolway/companion.env:"$'\n'"$(printf '%s\n' "$names" | sed 's/^/- /')"
+jq -n --arg message "$message" \
+  '{systemMessage: $message, hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $message}}'
 exit 0

@@ -32,6 +32,7 @@ case "$*" in
   "pr checks "*) name=pr-checks ;;
   "issue view "*) name=issue-view ;;
   "issue list "*) name=issue-list ;;
+  "label list "*) name=label-list ;;
   "api "*/comments*) name=api-issue-comments ;;
   "api "*/timeline*) name=api-timeline ;;
   "api "*/sub_issues*) name=api-sub-issues ;;
@@ -73,7 +74,7 @@ reset; run
 check "the fixtures' own answers pass" '[ "$rc" -eq 0 ]' "$out"
 check "with no warning or error" '! grep -q "^::" <<< "$out"' "$out"
 unread=
-for f in "$repo"/tests/fixtures/gh/{repo-view,pr-view,pr-view-closing,pr-list,pr-checks,issue-view,issue-list,api-issue-comments,api-timeline,api-sub-issues}.json; do
+for f in "$repo"/tests/fixtures/gh/{repo-view,label-list,pr-view,pr-view-closing,pr-list,pr-checks,issue-view,issue-list,api-issue-comments,api-timeline,api-sub-issues}.json; do
   name=$(basename "$f" .json)
   grep -qxF "$name" "$work/calls" || unread="$unread $name"
 done
