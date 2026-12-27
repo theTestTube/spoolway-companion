@@ -107,7 +107,8 @@ snapshot() { find "$home" "$work/roots" -path '*/.git' -prune -o -type f -printf
 
 # --- One project -------------------------------------------------------------------------------
 project alpha
-queue alpha $$ at-dod dod blocked twice dod paused red ci blocked hooked handover hook_failed capped merge blocked capped-bare review blocked busy implement running
+queue alpha $$ at-dod dod blocked twice dod paused red ci blocked hooked handover hook_failed capped merge blocked capped-bare review blocked nostep '' blocked agent implement blocked \
+  kept handover blocked gated ci blocked capped-agent implement blocked capped-nostage '' blocked led-nostage '' blocked busy implement running
 mkdir -p "$work/wt-at-dod"
 document alpha at-dod '- 2026-12-01 10:00 → `implement`
 - 2026-12-01 11:00 → `blocked`: waiting on a person, then resume it on the board' \
@@ -149,6 +150,41 @@ document alpha capped-bare '- 2026-12-01 01:00 `review` may not send this to `im
 - 2026-12-01 05:00 `review` may not send this to `implement` a 4th time — carrying on to `blocked`
 - 2026-12-01 05:00 → `blocked`
 - 2026-12-01 06:00 `ci` exited 9 — see /x/4.log'
+document alpha nostep '- 2026-12-01 01:00 → `blocked`: no step in the queue'
+# An agent step's stop, after a command step that left both of its logs behind.
+mkdir -p "$work/logs"
+printf 'see' >"$work/logs/checks.log"
+document alpha agent '- 2026-12-01 01:00 `checks` exited 1 — see '"$work"'/logs/checks.log
+- 2026-12-01 01:00 → `implement`
+- 2026-12-01 02:00 → `blocked`: cannot go on'
+printf 'old' >"$home/.spoolway/alpha/commands/agent · checks.log"
+# A command step's exit whose command log is gone: the path the Status Log names.
+printf 'see' >"$work/logs/kept.log"
+document alpha kept '- 2026-12-01 01:00 `handover` exited 1 — see '"$work"'/logs/kept.log
+- 2026-12-01 01:00 → `blocked`'
+# A command step that blocks with a reason: its own log, not a newer one of another step.
+document alpha gated '- 2026-12-01 01:00 → `blocked`: the pull request is not open'
+printf 'ci' >"$home/.spoolway/alpha/commands/gated · ci.log"
+touch -d '2026-12-01 01:00' "$home/.spoolway/alpha/commands/gated · ci.log"
+printf 'other' >"$home/.spoolway/alpha/commands/gated · handover.log"
+# A loop cap on an agent step, after a command step's exit: the exit is not the agent step's log.
+document alpha capped-agent '- 2026-12-01 01:00 `checks` exited 1 — see '"$work"'/logs/checks.log
+- 2026-12-01 01:00 → `implement`
+- 2026-12-01 02:00 `implement` may not send this to `checks` a 4th time — `checks` has `loop: 3`; carrying on to `blocked`
+- 2026-12-01 02:00 → `blocked`'
+printf 'old' >"$home/.spoolway/alpha/commands/capped-agent · checks.log"
+# The same loop cap with an empty stage: the step is the one the cap line names, not the exit's.
+mkdir -p "$work/logs"
+printf 'see' >"$work/logs/checks.log"
+document alpha capped-nostage '- 2026-12-01 01:00 `checks` exited 1 — see '"$work"'/logs/checks.log
+- 2026-12-01 01:00 → `implement`
+- 2026-12-01 02:00 `implement` may not send this to `checks` a 4th time — `checks` has `loop: 3`; carrying on to `blocked`
+- 2026-12-01 02:00 → `blocked`'
+printf 'old' >"$home/.spoolway/alpha/commands/capped-nostage · checks.log"
+# An empty stage with a command step's exit straight before the stop: that step's log is the stop's.
+document alpha led-nostage '- 2026-12-01 01:00 `checks` exited 1
+- 2026-12-01 01:00 → `blocked`'
+printf 'own' >"$home/.spoolway/alpha/commands/led-nostage · checks.log"
 printf 'old' >"$home/.spoolway/alpha/commands/red · checks.log"
 printf 'new' >"$home/.spoolway/alpha/commands/red · ci.log"
 printf 'env' >"$home/.spoolway/alpha/commands/red · handover.env"
@@ -163,7 +199,7 @@ run alpha
 check "text of a document is never evaluated" '[ ! -e "$work/evaluated" ]'
 expect "one object, with the dispatcher of the project" \
   '(.projects | length) == 1 and .projects[0].dispatcher.running == true and (.projects[0].dispatcher.pid | type) == "number" and .errors == []'
-expect "only blocked, paused and hook_failed tasks" '[.tasks[].id] == ["at-dod", "twice", "red", "hooked", "capped", "capped-bare"]'
+expect "only blocked, paused and hook_failed tasks" '[.tasks[].id] == ["at-dod", "twice", "red", "hooked", "capped", "capped-bare", "nostep", "agent", "kept", "gated", "capped-agent", "capped-nostage", "led-nostage"]'
 expect "project, step from the queue, state, time and reason of the last stop" \
   ".tasks[0] | .project == \"$work/roots/alpha\" and .step == \"dod\" and .state == \"blocked\" and .time == \"2026-12-01 11:00\" and .reason == \"waiting on a person, then resume it on the board\" and .times == 1"
 expect "a task stopped at dod whose pull request is merged" \
@@ -177,7 +213,18 @@ expect "the reason leaves out the pane id; times counts the run of equal reasons
 expect "an open pull request" '.tasks[1].pull_request.state == "OPEN"'
 expect "the reason falls back to the exited line, without its log path" \
   '.tasks[2] | .reason == "`ci` exited 1" and .times == 2'
-expect "the last command log is the newest .log of the task" \
+expect "a task with an empty stage keeps its state, and its step is empty" \
+  '.tasks[6] | .id == "nostep" and .step == "" and .state == "blocked"'
+expect "a stop in an agent step takes no earlier command step's log" '.tasks[7] | .step == "implement" and .log == null'
+expect "with no command log, the one the exit of the stop names" ".tasks[8].log == \"$work/logs/kept.log\""
+expect "a command step that blocks with a reason has its own log" \
+  ".tasks[9].log == \"$home/.spoolway/alpha/commands/gated · ci.log\""
+expect "a loop cap on an agent step takes no log of the exit before it" '.tasks[10] | .id == "capped-agent" and .log == null'
+expect "a loop cap with an empty stage takes no log of the exit before it" \
+  '.tasks[11] | .id == "capped-nostage" and .step == "" and .log == null and .reason == "`checks` exited 1"'
+expect "an empty stage keeps the log of the command step whose exit led to the stop" \
+  ".tasks[12].log == \"$home/.spoolway/alpha/commands/led-nostage · checks.log\""
+expect "the log is that of the command step whose exit led to the stop" \
   ".tasks[2].log == \"$home/.spoolway/alpha/commands/red · ci.log\""
 expect "no pull request is none; no command log is null" '.tasks[2].pull_request == {state: "none", url: null} and .tasks[0].log == null'
 expect "hook_failed, its reason verbatim" \

@@ -25,7 +25,7 @@ Run from the project's checkout or one of its worktrees. Give every command a ti
 5. Per task on `blocked`, `REPAIR_REPO=<project> bash <base>/../spoolway-repair/repair.sh diagnose <task>`.
 6. Per task, `spoolway -C <project> queue route <task>`: where a resume sends it and what each later step does.
 
-**Quote the exact output that caused the stop**, verbatim, in a code block with its source: the task's `reason` and `time`, the handoff note, `cause.evidence`, or the lines of `log`. `log` is the task's newest command log and may belong to an earlier step: quote it only when its file name carries the step that stopped. When `times` is above 1, say how often it repeated. A stop with no reason: say so, and quote the handoff or the lane (`spoolway -C <project> lane "<task> · <step>"`) instead.
+**Quote the exact output that caused the stop**, verbatim, in a code block with its source: the task's `reason` and `time`, the handoff note, `cause.evidence`, or the lines of `log`. `log` is the command step's log of that stop, and `null` when the stop has none. When `times` is above 1, say how often it repeated. A stop with no reason: say so, and quote the handoff or the lane (`spoolway -C <project> lane "<task> · <step>"`) instead.
 
 **Drift and a stale dispatcher are causes only when the quoted output supports it**; otherwise list them as observations:
 
