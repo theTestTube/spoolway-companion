@@ -335,7 +335,8 @@ judgement about them. It reads the spoolway project of the current directory, or
     "handoff": [{"step": "implement", "text": "needs a person: ..."}],
     "document": "<home>/queue/t1-example.md", "log": "<home>/commands/t1-example · ci.log",
     "worktree": {"path": "<home>/worktrees/task-t1-example", "present": true},
-    "pull_request": {"state": "MERGED", "url": "https://github.com/owner/repo/pull/1"}
+    "pull_request": {"state": "MERGED", "url": "https://github.com/owner/repo/pull/1"},
+    "extra_pull_requests": [{"repo": "lib", "state": "OPEN", "url": "https://github.com/owner/lib/pull/2"}]
   }],
   "errors": []
 }
@@ -352,9 +353,13 @@ judgement about them. It reads the spoolway project of the current directory, or
 - `log` is the command-step log of that stop: that of the step the task stopped at, or the path an
   exit line of that step names. It is `null` when the stop has none, as one in an agent step.
 - `worktree` is `null` when the document names none.
-- `pull_request` is that of the task's branch in this repository, not in an extra one. `state` is
-  `OPEN`, `MERGED`, `CLOSED`, `none` when there is no pull request, or `unknown` when `gh` did not
-  answer, which is never `none`.
+- `pull_request` is that of the task's branch in this repository. `state` is `OPEN`, `MERGED`,
+  `CLOSED`, `none` when there is no pull request, or `unknown` when it cannot be asked, which is
+  never `none`.
+- `extra_pull_requests` is that of the same branch in each repository of `EXTRA_REPOS` that the
+  task's `repos` names, from the checkout beside the main one, as `merge.sh` resolves it; a missing
+  checkout is `unknown`. It is empty in a mono-repo project. With `--all`, `EXTRA_REPOS` is read from
+  each project's `.spoolway/companion.env` alone.
 
 `errors` lists what could not be read, as `{project, error}`, with `task` where one is named: a
 project that does not answer, a home whose checkout is now bound to another one, a task document spoolway cannot parse, or a task no read project
@@ -383,7 +388,7 @@ nothing. Its steps:
 4. `collect`.
 
 The report carries the time it was written and each task's stop time, and `unblock` reuses a row
-only while the stop time is the same. It quotes lane logs, so it is never posted.
+only while the stop time and the state of its pull requests are the same. It quotes lane logs, so it is never posted.
 
 What queues it is a routine and a job, both the consumer's. The routine is a folder holding the
 task template as it is, without its comment:

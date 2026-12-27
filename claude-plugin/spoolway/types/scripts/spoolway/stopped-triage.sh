@@ -69,7 +69,7 @@ def whole: type == "object" and ([.id, .cause, .evidence, .action, .verify] | al
 | {generated_at: $at, run: $run, read: $s.read, errors: $s.errors,
    tasks: [$s.tasks[] | . as $t | $rows[$t.id] as $r
      | {project, id, step, state, time, reason, times, pull_request: .pull_request.state,
-        diagnosed: ($r != null)}
+        extra_pull_requests: (.extra_pull_requests // []), diagnosed: ($r != null)}
        + if $r != null then ($r | {cause, evidence, next_actor, action, verify})
          else {cause: "needs a person: this run gave no diagnosis of this task",
                evidence: ($t.reason // "no reason in the Status Log"),
@@ -103,6 +103,7 @@ def quoted: split("\n") | map("    " + .) | join("\n");
   "- next actor: \(.next_actor)",
   "- action: \(.action | one)",
   "- verify: \(.verify | one)",
+  (.extra_pull_requests[] | "- pull request in \(.repo | one): \(.state)\(if .url then " \(.url)" else "" end)"),
   "",
   "Evidence:",
   "",

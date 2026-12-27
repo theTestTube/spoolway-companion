@@ -6,7 +6,7 @@
 
 set -u
 
-unset "${!SPOOLWAY_@}"
+unset "${!SPOOLWAY_@}" EXTRA_REPOS COMPANION_ENV_FILE
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 script="$repo/claude-plugin/spoolway/types/scripts/spoolway/stopped.sh"
@@ -44,7 +44,7 @@ queue() {
   done
   printf '{"dispatcher_pid": %s, "tasks": [%s], "unparseable": []}' "$pid" "${tasks%,}" >"$h/queue-list.json"
 }
-# document <label> <id> <status log> [<handoff>]
+# document <label> <id> <status log> [<handoff> [<frontmatter line>]]
 document() {
   cat >"$home/.spoolway/$1/queue/$2.md" <<EOF
 ---
@@ -53,6 +53,7 @@ title: 'feat: a task'
 stage: blocked
 branch: task/$2
 worktree_path: $work/wt-$2
+${5:-}
 ---
 
 ## Context
@@ -304,6 +305,61 @@ mkdir "$work/plain"
 out="$(cd "$work/plain" && HOME="$home" PATH="$work/bin:$PATH" bash "$script" 2>"$work/err")"; status=$?
 check "outside a project exits non-zero" '[ "$status" = 1 ]' "exit=$status"
 expect "outside a project the error is in the JSON" '.tasks == [] and (.errors | length) == 1'
+
+# --- Pull requests in extra repositories ---------------------------------------------------------
+# repository <name>: a checkout beside the project's.
+repository() { git init -q "$work/roots/$1"; }
+# extra_pull <name> <id> <number> <state>: the branch of the task has that pull request there.
+extra_pull() {
+  local url="https://github.com/o/$1/pull/$3"
+  printf '%s' "$url" >"$FAKE_GH_STATE/pr-$(key "$work/roots/$1")-all-task-$2"
+  printf '{"state": "%s"}' "$4" >"$FAKE_GH_STATE/$(key "$url").pr"
+}
+project multi
+mkdir -p "$work/roots/multi/.spoolway" "$work/roots/bare"
+printf 'EXTRA_REPOS="o/lib-a lib-b, absent bare"\n' >"$work/roots/multi/.spoolway/companion.env"
+repository lib-a
+repository lib-b
+queue multi null wide merge blocked narrow merge blocked
+document multi wide '- 2026-12-01 01:00 → `blocked`' '' 'repos: [multi, o/lib-a, lib-b, absent, bare]'
+document multi narrow '- 2026-12-01 01:00 → `blocked`' '' 'repos: [multi]'
+extra_pull lib-a wide 3 OPEN
+
+run multi
+check "extra repositories: exits 0" '[ "$status" = 0 ]' "exit=$status $out"
+expect "each extra repository of the task has its pull request; one that cannot be asked is unknown" \
+  '.tasks[0].extra_pull_requests == [
+     {repo: "lib-a", state: "OPEN", url: "https://github.com/o/lib-a/pull/3"},
+     {repo: "lib-b", state: "none", url: null},
+     {repo: "absent", state: "unknown", url: null},
+     {repo: "bare", state: "unknown", url: null}]'
+expect "the pull request of the project repository is unchanged" '.tasks[0].pull_request == {state: "none", url: null}'
+expect "a task that names no extra repository has no extra entry" '.tasks[1].extra_pull_requests == []'
+
+export EXTRA_REPOS=other
+run multi --all
+unset EXTRA_REPOS
+expect "--all reads each project's own EXTRA_REPOS, not the caller's environment" \
+  '[.tasks[] | select(.id == "wide") | .extra_pull_requests[].repo] == ["lib-a", "lib-b", "absent", "bare"]'
+run alpha
+expect "a mono-repo project has no extra entry" '[.tasks[].extra_pull_requests] | all(. == [])'
+
+mv "$work/bin/gh" "$work/bin/gh.fake"
+printf '#!/usr/bin/env bash\nexit 1\n' >"$work/bin/gh"
+chmod +x "$work/bin/gh"
+run multi
+expect "a gh that does not answer is unknown in every extra repository, never none" \
+  '[.tasks[0].extra_pull_requests[].state] == ["unknown", "unknown", "unknown", "unknown"]'
+mv "$work/bin/gh.fake" "$work/bin/gh"
+
+document multi narrow '- 2026-12-01 01:00 → `blocked`' '' 'repos: [multi, typo]'
+run multi narrow
+check "a second entry that is no extra repository is an error" '[ "$status" = 1 ]' "exit=$status"
+expect "and it names the task and the entry" '.errors | length == 1 and (.[0].task == "narrow") and (.[0].error | contains("typo"))'
+: >"$work/roots/multi/.spoolway/companion.env"
+run multi narrow
+check "with no EXTRA_REPOS a second entry is still an error, never silence" '[ "$status" = 1 ]' "exit=$status"
+expect "and it names the task and the entry it did not ask" '.errors | length == 1 and (.[0].task == "narrow") and (.[0].error | contains("typo"))'
 
 run alpha --nope
 check "an unknown flag is a usage error" '[ "$status" = 2 ] && [ -z "$out" ]'

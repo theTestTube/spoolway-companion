@@ -10,9 +10,14 @@
 #   projects  per project read: `project` (its root), `dispatcher` ({running, pid})
 #   tasks     per `blocked`, `paused` or `hook_failed` task: project, id, step, state, time,
 #             reason, times, handoff (the notes for a person, {step, text}), document, log,
-#             worktree ({path, present}) and pull_request ({state, url}; state is OPEN, MERGED,
-#             CLOSED, `none` or `unknown`)
+#             worktree ({path, present}), pull_request ({state, url}; state is OPEN, MERGED,
+#             CLOSED, `none` or `unknown`) and extra_pull_requests ([{repo, state, url}])
 #   errors    what could not be read: {project, error}, with `task` when it names one
+#
+# `pull_request` is that of the project's own repository. `extra_pull_requests` has one entry per
+# repository of EXTRA_REPOS that the task's `repos` names, resolved as merge.sh resolves it: the
+# checkout beside the main one. With no such checkout the state is `unknown`. EXTRA_REPOS is each
+# project's own: with `--all`, its settings file alone, never the caller's environment.
 #
 # `log` is the log of that stop, and null when there is none: that of the step the task stopped at
 # (an agent step has none). When the task names no step, that is the step the loop-cap line names,
@@ -124,6 +129,42 @@ pull_request() {
   jq -cn --arg s "$state" --arg u "$url" '{state: $s, url: (if $u == "" then null else $u end)}'
 }
 
+# extra_repos <root>: the names of the project's extra repositories, one per line.
+extra_repos() {
+  if [ -n "$all" ]; then
+    companion_file_value "$1/.spoolway/companion.env" EXTRA_REPOS
+  else
+    (cd "$1" && companion_env EXTRA_REPOS)
+  fi | tr ', \t' '\n\n\n' | sed '/^$/d' | sed 's#.*/##'
+}
+
+# extra_pull_requests <root> <doc> <branch> <id>: sets `extras_json` to one JSON object per line.
+# Not called in a subshell: an error it records would be lost there.
+extra_pull_requests() {
+  local root=$1 doc=$2 branch=$3 id=$4 extras main checkout entry name others= pr
+  extras_json=
+  [ -n "$doc" ] || return 0
+  extras=$(extra_repos "$root") || extras=
+  if main=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir 2> /dev/null); then
+    main=$(dirname "$main")
+  else
+    main=$root
+  fi
+  while IFS= read -r entry; do
+    name=${entry##*/}
+    if [ -n "$extras" ] && grep -qxF -- "$name" <<< "$extras"; then
+      checkout=$(dirname "$main")/$name
+      # Without its `.git`, `gh` would answer for whatever repository holds the directory.
+      if [ -e "$checkout/.git" ]; then pr=$(pull_request "$checkout" "$branch"); else pr=$(pull_request '' ''); fi
+      extras_json+=$(jq -c --arg r "$name" '{repo: $r} + .' <<< "$pr")$'\n'
+    elif [ -z "$others" ]; then
+      others=$entry
+    else
+      error "$root" "the task's \`repos\` names \`$others\` and \`$entry\`, and only one entry may be this repository: no pull request of the second was asked for" "$id"
+    fi
+  done < <(frontmatter_list "$doc" repos)
+}
+
 # read_task <home> <root> <id> <step> <state>
 read_task() {
   local home=$1 root=$2 id=$3 step=$4 state=$5
@@ -149,13 +190,14 @@ read_task() {
     if [ -n "$file" ] && [ -f "$file" ]; then log=$file; fi
   fi
   [ -z "$worktree" ] || [ ! -d "$worktree" ] || present=true
+  extra_pull_requests "$root" "$doc" "$branch" "$id"
   records+=$(jq -c --arg project "$root" --arg id "$id" --arg step "$step" --arg state "$state" \
     --arg doc "$doc" --arg log "$log" --arg wt "$worktree" --argjson present "$present" \
-    --slurpfile pr <(pull_request "$root" "$branch") '
+    --slurpfile pr <(pull_request "$root" "$branch") --slurpfile extra <(printf '%s' "$extras_json") '
     def opt: if . == "" then null else . end;
     {kind: "task", value: {project: $project, id: $id, step: $step, state: $state, time, reason, times, handoff,
       document: ($doc | opt), log: ($log | opt),
-      worktree: (if $wt == "" then null else {path: $wt, present: $present} end), pull_request: $pr[0]}}' <<< "$parsed")$'\n'
+      worktree: (if $wt == "" then null else {path: $wt, present: $present} end), pull_request: $pr[0], extra_pull_requests: $extra}}' <<< "$parsed")$'\n'
 }
 
 # read_project <home> <root>
