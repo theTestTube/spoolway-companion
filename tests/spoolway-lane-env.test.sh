@@ -8,7 +8,7 @@
 
 set -u
 # Nothing from the caller's environment: the checks step runs this suite inside a task.
-unset "${!SPOOLWAY_@}" COMPANION_ENV_FILE RUN_REPORT_REPO FINDINGS_REPO PAGES_DIR PAGES_LOG
+unset "${!SPOOLWAY_@}" COMPANION_ENV_FILE RUN_REPORT_REPO FINDINGS_REPO PAGES_DIR PAGES_LOG HOME_ROOT TILDE_ROOT HOMEDIR_ROOT
 while IFS= read -r name; do
   case $name in *PIN_DRIFT*) unset "$name" ;; esac
 done < <(compgen -e)
@@ -162,6 +162,28 @@ session "$wt" COMPANION_ENV_FILE="$wt/.spoolway/companion.env"
 check "the hook says nothing when COMPANION_ENV_FILE names the tracked file" '[ ! -s "$work/out" ]' "$(cat "$work/out")"
 session "$work/main" RUN_REPORT_REPO=acme/inherited WIKI_PIN_DRIFT_BLOCK=false
 check "the hook lists nothing outside a lane" '[ $rc -eq 0 ] && [ ! -s "$work/out" ]' "$(cat "$work/out")"
+
+# A value the file writes with `$HOME` or `~` is the same setting once that prefix is expanded.
+cat > "$wt/.spoolway/companion.env" <<'ENV'
+HOME_ROOT=$HOME/trees
+TILDE_ROOT="~/trees"
+HOMEDIR_ROOT=$HOMEDIR/trees
+WIKI_PIN_DRIFT_BLOCK=~
+ENV
+run_lib "$wt" 'cd "$dir"; HOME_ROOT=$HOME/trees companion_env HOME_ROOT; TILDE_ROOT=$HOME/trees companion_env TILDE_ROOT'
+check "companion_env: silent when the variable is the file's value with \$HOME or ~ expanded" \
+  '[ "$(cat "$work/out")" = "$(printf "%s\n%s" "$HOME/trees" "$HOME/trees")" ] && [ ! -s "$work/err" ]' "$(cat "$work/out" "$work/err")"
+run_lib "$wt" 'cd "$dir"; HOME_ROOT=$HOME/other companion_env HOME_ROOT'
+check "companion_env: a different path is still reported, and standard output holds only the value" \
+  '[ "$(cat "$work/out")" = "$HOME/other" ] && grep -qF HOME_ROOT "$work/err"' "$(cat "$work/out" "$work/err")"
+run_lib "$wt" 'cd "$dir"; HOMEDIR_ROOT=${HOME}DIR/trees companion_env HOMEDIR_ROOT'
+check "companion_env: no other variable is expanded" 'grep -qF HOMEDIR_ROOT "$work/err"' "$(cat "$work/err")"
+run_lib "$wt" 'cd "$dir"; companion_env HOME_ROOT; companion_env TILDE_ROOT'
+check "companion_env: the file's value is printed as written" \
+  '[ "$(cat "$work/out")" = "$(printf "%s\n%s" "\$HOME/trees" "~/trees")" ] && [ ! -s "$work/err" ]' "$(cat "$work/out" "$work/err")"
+run_lib "$wt" 'export HOME_ROOT=$HOME/trees TILDE_ROOT=$HOME/trees HOMEDIR_ROOT=$HOME/trees WIKI_PIN_DRIFT_BLOCK=$HOME; inherited_settings "$dir"'
+check "inherited_settings: leaves out a key that differs only by an unexpanded \$HOME or ~" \
+  '[ "$(cat "$work/out")" = HOMEDIR_ROOT ]' "$(cat "$work/out" "$work/err")"
 rm -rf "$wt/.spoolway"
 
 # --- the prompts carry the preamble -----------------------------------------------------------
