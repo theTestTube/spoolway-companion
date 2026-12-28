@@ -115,6 +115,20 @@ check "...the Markdown names both, their stop times and who acts next" \
 check "...a fence in the evidence stays inside its indented block" 'grep -qx "    \`\`\`" "$dest/latest.md" && ! grep -qx "\`\`\`" "$dest/latest.md"'
 check "...and no temporary file is left beside the report" '[ "$(ls -A "$dest" | tr "\n" " ")" = "latest.json latest.md " ]' "$(ls -A "$dest")"
 
+# The pull requests of extra repositories, which `stopped.sh` reports, reach the report.
+mkdir -p "$work/extra"
+cp "$wt/scripts/spoolway/"*.sh "$work/extra/"
+cat >"$work/extra/stopped.sh" <<'EOF'
+jq -cn '{projects: [{}], errors: [], tasks: [{id: "multi", step: "merge", state: "blocked", time: "2026-12-01 06:00",
+  pull_request: {state: "none", url: null}, extra_pull_requests: [
+    {repo: "lib-a", state: "OPEN", url: "https://github.com/o/lib-a/pull/3"},
+    {repo: "gone", state: "unknown", url: null}]}]}'
+EOF
+step select "$work/extra"
+step publish
+check "publish: the report names each extra repository's pull request" \
+  'json ".tasks[0].extra_pull_requests | map(.repo + \" \" + .state) == [\"lib-a OPEN\", \"gone unknown\"]" && grep -qxF -- "- pull request in lib-a: OPEN https://github.com/o/lib-a/pull/3" "$dest/latest.md" && grep -qxF -- "- pull request in gone: unknown" "$dest/latest.md"' "$out"
+
 # A second run replaces the first.
 queue triage-1 select blocked ask dod paused
 step select
