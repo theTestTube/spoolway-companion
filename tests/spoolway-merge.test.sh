@@ -6,7 +6,8 @@
 # It also proves the route the design rests on: a command step that calls `spoolway report
 # --block` and exits non-zero while it carries an `on_fail` blocks the task; it does not route on
 # `on_fail`. That proof runs the real `spoolway` binary and a real dispatcher, in a throwaway
-# project, and kills the dispatcher as soon as the task is blocked.
+# project, and stops the dispatcher as soon as the task is blocked. The dispatcher and the project
+# home `spoolway init` makes for the probe are removed however the test ends.
 #
 # Usage: tests/spoolway-merge.test.sh (needs bash, git, jq and spoolway)
 
@@ -19,7 +20,46 @@ exit_repo="$(cd "$(dirname "$0")/.." && pwd)"
 shipped="$exit_repo/claude-plugin/spoolway/types/scripts/spoolway"
 close_word=close # built at runtime: this file must not write a closing keyword before an issue itself
 work="$(mktemp -d)"
-trap 'rm -rf "$work"; [ -n "${dispatch_pid:-}" ] && kill "$dispatch_pid" 2> /dev/null' EXIT
+
+# Both start empty, so that cleanup never acts on a value inherited from the environment.
+dispatch_pid=
+probe=
+
+# Stop the dispatcher this run started, and no other: only the pid recorded in dispatch_pid.
+stop_dispatcher() {
+  [ -n "$dispatch_pid" ] || return 0
+  kill "$dispatch_pid" 2> /dev/null
+  local i=0
+  while [ $i -lt 50 ] && kill -0 "$dispatch_pid" 2> /dev/null; do
+    sleep 0.2
+    i=$((i + 1))
+  done
+  kill -9 "$dispatch_pid" 2> /dev/null
+  wait "$dispatch_pid" 2> /dev/null
+  dispatch_pid=
+}
+
+# The project homes in the caller's spoolway folder whose project.toml names exactly this run's
+# probe folder.
+probe_homes() {
+  [ -n "$probe" ] && [ -d "$probe" ] || return 0
+  local root file
+  root="$(cd "$probe" && pwd -P)"
+  for file in "$HOME"/.spoolway/*/project.toml; do
+    grep -qxF "root = \"$root\"" "$file" 2> /dev/null && printf '%s\n' "${file%/project.toml}"
+  done
+}
+
+remove_probe_home() {
+  local home
+  probe_homes | while IFS= read -r home; do rm -rf "$home"; done
+}
+
+# The probe folder must outlive the home lookup, so $work goes last.
+trap 'trap "" HUP INT TERM; stop_dispatcher; remove_probe_home; rm -rf "$work"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 failures=0
 pass() { printf 'ok   %s\n' "$1"; }
@@ -1036,7 +1076,8 @@ SH
   git -C "$probe" add -A && git -C "$probe" commit -q -m probe
   (cd "$probe" && env -u SPOOLWAY_TASK -u SPOOLWAY_TASK_FILE -u SPOOLWAY_WORKTREE -u SPOOLWAY_REPO -u SPOOLWAY_SCRATCH -u SPOOLWAY_STEP \
     spoolway queue add --from task.md --base develop > /dev/null 2>&1)
-  (cd "$probe" && env -u SPOOLWAY_TASK -u SPOOLWAY_TASK_FILE -u SPOOLWAY_WORKTREE -u SPOOLWAY_REPO -u SPOOLWAY_SCRATCH -u SPOOLWAY_STEP \
+  # `exec`, so that $! is the dispatcher itself and not a subshell that leaves it running.
+  (cd "$probe" && exec env -u SPOOLWAY_TASK -u SPOOLWAY_TASK_FILE -u SPOOLWAY_WORKTREE -u SPOOLWAY_REPO -u SPOOLWAY_SCRATCH -u SPOOLWAY_STEP \
     spoolway dispatch --attended < /dev/null > "$work/dispatch.log" 2>&1) &
   dispatch_pid=$!
   stage=; i=0
@@ -1048,7 +1089,8 @@ SH
     sleep 0.2
     i=$((i + 1))
   done
-  kill "$dispatch_pid" 2> /dev/null; wait "$dispatch_pid" 2> /dev/null; dispatch_pid=
+  started_pid=$dispatch_pid
+  stop_dispatcher
   body=$(cd "$probe" && env -u SPOOLWAY_TASK -u SPOOLWAY_TASK_FILE -u SPOOLWAY_WORKTREE -u SPOOLWAY_REPO -u SPOOLWAY_SCRATCH -u SPOOLWAY_STEP \
     spoolway queue show probe 2> /dev/null)
   # Every lane runs in a herdr pane, so a dispatcher refuses to start where no herdr server is
@@ -1062,6 +1104,10 @@ SH
       '[ "$stage" = blocked ] && grep -q "blocked_from: merge" <<<"$body" && grep -q "probe blocked" <<<"$body"' "stage=$stage $(tail -5 "$work/dispatch.log")"
     check "the on_fail step never ran" '! grep -q "repin" <<<"$body"' "$body"
   fi
+  check "the route proof leaves no dispatcher running" '! kill -0 "$started_pid" 2> /dev/null' "pid $started_pid"
+  check "spoolway init made a project home for the probe" '[ -n "$(probe_homes)" ]'
+  remove_probe_home
+  check "the route proof leaves no project home behind" '[ -z "$(probe_homes)" ]' "$(probe_homes)"
 fi
 
 check "no call reached a route without a fixture" '[ ! -s "$FAKE_GH_MISSES" ]' "$(sort -u "$FAKE_GH_MISSES")"
