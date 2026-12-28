@@ -956,7 +956,7 @@ set_pin_lines() {
 # commit that changes those two frontmatter lines and nothing else. A page that cites a deleted
 # file, or that no red record names, is refused.
 pin_pages() {
-  local co=$1 slug rec head day prefix f
+  local co=$1 slug slugs rec head day prefix f
   shift
   [ $# -ge 1 ] || usage
   bump_paths "$co"
@@ -975,7 +975,9 @@ pin_pages() {
   for slug in "$@"; do set_pin_lines "$co/$pages_dir/$slug.md" "$head" "$day"; done
   prefix=$(env_val PAGES_COMMIT_PREFIX 'docs(pages):')
   git -C "$co" add -A -- "$pages_dir"
-  git -C "$co" commit -q -m "$prefix re-verify $* after the companion bump"
+  # A second -m is the body: the subject stays short whatever the page count.
+  slugs=$(printf '%s\n' "$@" | awk '!seen[$0]++')
+  git -C "$co" commit -q -m "$prefix re-verify $(grep -c . <<<"$slugs") page(s) after the companion bump" -m "$slugs"
   say "pinned	$*	at ${head:0:12}"
   pages "$co"
 }
