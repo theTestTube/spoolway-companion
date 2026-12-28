@@ -404,6 +404,16 @@ check "bump-pr refuses a dirty tree" '[ $status -ne 0 ] && grep -q "uncommitted"
 commit_all "$bw" "docs(pages): recompile script-page"
 out=$(bash "$setup" pages "$bw" 2>&1)
 check "after the pins and the recompile no page is stale" 'grep -q "^pages.green" <<<"$out"' "$out"
+# Several pages in one pin: the subject counts them, so it stays short, and the body names each one.
+before_several=$(git -C "$bw" rev-parse HEAD)
+for f in .spoolway/plugin.lock README.md scripts/spoolway/materializing-drafts.sh; do printf '# moved\n' >> "$bw/$f"; done
+commit_all "$bw" "move every cited file"
+out=$(bash "$setup" pin-pages "$bw" script-page lock-page readme-page 2>&1); status=$?
+check "pin-pages of several pages names their number in the subject, keeping the prefix" \
+  '[ $status -eq 0 ] && [ "$(git -C "$bw" log -1 --format=%s)" = "docs(pages): re-verify 3 page(s) after the companion bump" ]' "$out $(git -C "$bw" log -1 --format=%s)"
+check "pin-pages of several pages names every slug in the commit body, one a line, in one commit of those pages" \
+  '[ "$(git -C "$bw" log -1 --format=%b)" = "$(printf "script-page\nlock-page\nreadme-page")" ] && [ "$(git -C "$bw" rev-list --count "$before_several..HEAD")" = 2 ] && [ "$(git -C "$bw" show --name-only --format= HEAD | wc -l)" = 3 ]' "$(git -C "$bw" log -1 --format=%B)"
+git -C "$bw" reset -q --hard "$before_several"
 # A gate that crashes with exit 1 and no record judged nothing: neither pages nor bump-pr may call it green.
 export STUB_GATE_BROKEN=$work/broken
 : > "$STUB_GATE_BROKEN"
