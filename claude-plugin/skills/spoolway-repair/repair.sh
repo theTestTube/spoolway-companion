@@ -209,7 +209,7 @@ if ! doc=$(sp queue show "$task" 2>/dev/null) || ! grep -q '^branch:' <<<"$doc";
     doc=$(cat "$dest/task.md") document_source=salvage
   fi
 fi
-parsed=$(jq -R -s "$JQ_LIB parse_all" <<<"$doc") || die "\`$task\` is not a task document spoolway 0.6.0 writes (no frontmatter)" 2
+parsed=$(jq -R -s "$JQ_LIB parse_all" <<<"$doc") || die "\`$task\` is not a task document spoolway writes (no frontmatter)" 2
 
 # Files of the task's scratch space and its command-step logs, as `<relative name>\t<size>` lines
 # under a root. Command logs are the home's `commands/<task> · <step>.<ext>` files.
@@ -325,7 +325,12 @@ read -r -d '' JQ_DIAG <<'JQ' || true
             | {step: .key, loop: .value.loop, arrivals: ($arr[.key] // 0), spent: (($arr[.key] // 0) >= .value.loop),
                loop_in_force: $in_force[.key].loop, loop_in_refusal: ($stated[.key] // null), dispatcher_applied: ($stated[.key] // null)}],
     last_refusal: ($log | map(select(test("may not send this to `[^`]+`"))) | last),
-    plain_resume: (if $fm.stage == "blocked" and $fm.blocked_from != null then
+    # spoolway 0.21.0 sets `cleanup_hold` while cleanup holds a task on `blocked`, or parks it on
+    # `paused`, at `done`; a plain resume then goes to `done`, and `blocked_from` keeps the step it
+    # stopped at (stated by its docs and release notes, not observed).
+    plain_resume: (if $fm.cleanup_hold == "true" then
+        {chain: ["done"], outcome: "runs", at: "done", refused_at: null, step: "done", passes_at_once: []}
+      elif $fm.stage == "blocked" and $fm.blocked_from != null then
         route($fm.blocked_from; []) | . + {step: $fm.blocked_from, passes_at_once: [.chain[] | select(passes_at_once($fm; .))]}
       else null end),
     handoff: {
@@ -650,7 +655,7 @@ roads($p; $pipelines; $salvage) as $r
         | {step, fail_to: .fail}] | last // null) as $failed
     | (if $failed == null then null else
          $failed + {log_line: ([$p.log[] | select(test("^- \\S+ \\S+ `" + $failed.step + "` exited "))] | last // null)} end) as $failed
-    # What the unqueue does (spoolway 0.19.0, observed.md): a started task has its worktree and its
+    # What the unqueue does (spoolway 0.21.0 help text, docs and release notes, not observed; observed.md): a started task has its worktree and its
     # local branch deleted whatever they hold, with no commit first. Loose work is therefore committed
     # and pushed here, and the remote is checked to hold the tip, before the unqueue is printed.
     | ($d.git.worktree.changes // [] | length) as $loose
@@ -668,16 +673,18 @@ roads($p; $pipelines; $salvage) as $r
          {do: "unqueue", command: ["spoolway", "queue", "unqueue", $d.task]},
          {do: "verify", command: ["bash", $script, "pushed", $d.task]},
          {do: "unlabel", on: $r.bound_issue, by: "hand"}] | map(if .command then . + {shown: (.command | shown)} else . end) end),
-       expect: {observed_with: "spoolway 0.19.0", running: $d.spoolway,
+       expect: {stated_by: "spoolway 0.21.0 help text, docs and release notes", observed_live: false, running: $d.spoolway,
                 worktree: {path: $d.git.worktree.path, removed: true},
                 uncommitted: {files: $loose, committed_by_the_retreat: ($loose > 0), commit: (if $loose > 0 then $keep else null end)},
                 branch: {name: $d.git.branch, local: "deleted by the unqueue", remote: "holds the tip, checked before the unqueue", remote_sha: $d.git.remote.sha},
                 scratch: {files: ($d.scratch | length), deleted: true},
                 commands: {files: ($d.commands | length), deleted: false},
                 document: {to: ($home + "/pending/" + $d.task + ".md"), keeps_arrivals: $r.arrivals,
-                           a_requeue_keeps_them: false, a_requeue_reuses_the_branch: true},
+                           a_requeue_keeps_them: false, a_requeue_is_refused_while_the_remote_holds_the_branch: true},
                 tracker: {comment: false, in_progress_label: "stays"},
-                unverified: []},
+                # What `stated_by` does not cover.
+                unverified: {observed_on: "spoolway 0.6.0",
+                             fields: ["scratch.deleted", "commands.deleted", "document.keeps_arrivals", "document.a_requeue_keeps_them", "tracker"]}},
        drafts: (if ($refused | length) > 0 then [] else [{kind: "retreat-comment", path: $draft, body: (
          draft_head($r.bound_issue)
          + "Task `\($d.task)` is retreated: its run is undone and its document goes back to the pending directory.\n\n"
@@ -830,7 +837,7 @@ advance() {
 
 retreat() {
   local flags=true
-  # 0.19.0's `queue unqueue` has no `--force`; a binary whose help offers one is not the one observed.
+  # 0.21.0's `queue unqueue` help has no `--force`; a binary whose help offers one is not the one described.
   ! help_has --force queue unqueue || flags=false
   finish "$(roads retreat "$flags")"
 }

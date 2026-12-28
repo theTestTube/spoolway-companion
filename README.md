@@ -105,9 +105,11 @@ It writes nothing and never blocks the session. Its test is `tests/spoolway-miss
 
 ### Before the first run in a new clone
 
-A lane starts Claude Code with nobody at the pane, so a question at startup stops it. spoolway then
-parks the task on `blocked`, with `blocked during startup` or `max_launches` as the reason. Start
-`claude` once in each of these folders, accept its trust question and leave:
+A lane starts Claude Code with nobody at the pane, so a question at startup stops it. On spoolway
+0.21.0, a Claude lane that opens on a trust dialog keeps its pane open and the task waits for your
+answer: the board's NEXT reads ``trust <folder>: press Yes in pane `<task> · <step>` ``, and the
+lane gets its opening prompt once you have answered. To answer it ahead of time, start `claude` once
+in each of these folders, accept its trust question and leave:
 
 - the clone itself, which also covers the worktrees spoolway cuts from it;
 - the project's home, `~/.spoolway/<repository>-<suffix>`, which spoolway creates on its first use
@@ -266,7 +268,7 @@ task is handed to `spoolway-repair`. Its own script, `skills/unblock/probe.sh <p
 pid>]`, prints the two pin-drift variables, and nothing else of any environment, as the caller, the
 dispatcher and the terminal session manager (`herdr` or `tmux`) hold them, and whether the dispatcher
 started, or last loaded, before the newest pipeline, `config.toml` or override file. It reads Linux
-`/proc` and needs `bash`, `jq`, `pgrep`, `ps`, `timeout` and `spoolway` 0.19.0.
+`/proc` and needs `bash`, `jq`, `pgrep`, `ps`, `timeout` and `spoolway` 0.21.0.
 `tests/spoolway-unblock.test.sh` runs it offline.
 
 **`/spoolway-companion:spoolway-repair <task-id>`**, which only a person can start, diagnoses a doomed spoolway task, salvages what cleanup would destroy, and advances or retreats it with the person. has no description and is hidden from the model, so a session that
@@ -289,8 +291,8 @@ never invokes it carries no trace of it. Its mechanical reads live in
   the one-way door: no command until salvage is complete and the person's words are passed.
 - `repair.sh retreat <task>` prints the retreat's steps in order (comment, commit of loose work, push, check that the
   remote holds the tip, plain `queue unqueue`, check, label) and what the unqueue will leave. Under
-  0.19.0 the unqueue deletes the worktree and the local branch with no commit first, hence the order;
-  it is refused while a dispatcher runs.
+  0.21.0, as its help text states it (not observed), the unqueue deletes the worktree and the local
+  branch with no commit first, hence the order; it is refused while a dispatcher runs.
 - `repair.sh pushed <task>` says whether the remote branch holds every commit of the local one.
 - `repair.sh record <task> <advance|retreat|door>` drafts the bound issue's comment, the pull
   request's repair section and one finding per pipeline or task-document defect. The cause is the
@@ -305,7 +307,9 @@ exits 1 with `ok: false` until the remote holds every commit.
 The script resumes, unqueues, pushes and posts nothing: it prints commands, each checked against the
 binary's `--help` at run time, and the skill runs them on the person's word.
 
-It reads spoolway's formats from the binary and needs `bash`, `jq`, `git` and `spoolway` 0.19.0.
+It reads spoolway's formats from the binary and needs `bash`, `jq`, `git` and `spoolway` 0.19.0 or later. What it
+says of an unqueue and of a cleanup hold describes 0.21.0, from its help text, docs and release
+notes, not observed.
 `tests/spoolway-repair.test.sh` replays it offline on a fixture of the 2026-10-07 incident task and
 on two synthetic tasks written as the Developing task template writes them
 (`tests/fixtures/spoolway-repair/`), under a stub `spoolway` and `gh`.
@@ -360,7 +364,7 @@ holds. The object is still printed with everything that was read, and the exit i
 or a missing `jq` exits 2 and prints no object. A task that exists and is not stopped gives no task
 and exit 0. Each `spoolway` and `gh` call has a time limit of 30 seconds (`STOPPED_TIMEOUT`).
 
-It needs `bash`, `jq`, `gh`, `timeout` and `spoolway` 0.19.0. `tests/spoolway-stopped.test.sh`
+It needs `bash`, `jq`, `gh`, `timeout` and `spoolway` 0.21.0. `tests/spoolway-stopped.test.sh`
 runs it offline, under a stub `spoolway` and the fake `gh`.
 
 ### The daily stopped-task triage
@@ -400,7 +404,7 @@ routine = "daily-stopped-triage"
 base = "main"
 ```
 
-A job is fired by the dispatcher, and on spoolway 0.19.0 that sets three limits:
+A job is fired by the dispatcher, and on spoolway 0.21.0 that sets three limits:
 
 - It fires only while `spoolway dispatch` runs.
 - A window missed with the dispatcher down is not caught up when it starts.
