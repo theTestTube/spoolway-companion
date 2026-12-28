@@ -14,6 +14,10 @@
 #             CLOSED, `none` or `unknown`)
 #   errors    what could not be read: {project, error}, with `task` when it names one
 #
+# `log` is the log of that stop, and null when there is none: that of the step the task stopped at
+# (an agent step has none). When the task names no step, that is the step the loop-cap line names,
+# else that of the exit. The path an exit line names is taken only when that exit is of this step.
+#
 # `time` and `reason` are those of the last stop line in the document's Status Log. The reason
 # leaves out the pane id, and a stop with no reason takes the `<step> exited <n>` line just before
 # it, or before the loop-cap line that precedes it. `times` counts how many stops in a row, the last one included, had that reason.
@@ -67,7 +71,7 @@ def entries($lines; $start):
     elif length > 0 and ($ln | test("\\S")) and ($ln | test("^- ") | not) then .[-1] += "\n" + $ln
     else . end);
 def stop: [capture("^- (?<time>\\S+ \\S+) → `(blocked|paused|hook_failed)`(: (?<reason>[\\s\\S]*))?$")] | first;
-def exited: [capture("^- \\S+ \\S+ (?<r>`[^`]+` exited [0-9]+)( — see (?<log>[\\s\\S]+))?$")] | first;
+def exited: [capture("^- \\S+ \\S+ (?<r>`(?<step>[^`]+)` exited [0-9]+)( — see (?<log>[\\s\\S]+))?$")] | first;
 def capped: [capture("^- \\S+ \\S+ `(?<from>[^`]+)` may not send this to `")] | first;
 # The exit that led to the stop at $i: the line before it, or before the loop-cap line that a step
 # at its cap adds, past the bare line that routed the exit to that step.
@@ -86,12 +90,17 @@ def led($log; $i):
       reason: (($s.reason // "" | gsub("\\s*(—|-)\\s*its pane is `[^`]*`"; "") | trim) as $r
         | if $r != "" then $r else led($log; $i).r // null end)}] as $stops
 | ($stops | last) as $last
+| ([range(0; $log | length) | select($log[.] | stop)] | last) as $at
+| (if $at == null then null else led($log; $at) end) as $exit
+| (if $at != null and $at >= 1 then $log[$at - 1] | capped else null end) as $cap
 | {time: ($last.time // null),
    reason: ($last.reason // null),
    times: (if $last == null then 0 elif $last.reason == null then 1
      else reduce ($stops | reverse[]) as $s ({n: 0, on: true};
        if .on and $s.reason == $last.reason then .n += 1 else .on = false end) | .n end),
-   see: ([$log[] | exited | .log // empty] | last),
+   from: ($exit.step // null),
+   stopped: ($cap.from // $exit.step // null),
+   see: ($exit.log // null),
    handoff: [entries(section($body; "Handoff"); "^- `[^`]+` — ")[]
      | [capture("^- `(?<step>[^`]+)` — (?<text>[\\s\\S]*)$")] | first // empty
      | select(.text | test("for a person|needs a person|a person (must|may|has to|should|who)|before the task ends"; "i"))]}
@@ -118,7 +127,7 @@ pull_request() {
 # read_task <home> <root> <id> <step> <state>
 read_task() {
   local home=$1 root=$2 id=$3 step=$4 state=$5
-  local doc=$home/queue/$id.md parsed= branch= worktree= log= file present=false
+  local doc=$home/queue/$id.md parsed= branch= worktree= log= file from at present=false
   if [ -f "$doc" ] && [ -r "$doc" ]; then
     parsed=$(jq -R -s -c "$JQ_DOC" < "$doc") || parsed=
     branch=$(frontmatter_value "$doc" branch 2> /dev/null) || branch=
@@ -126,13 +135,16 @@ read_task() {
   fi
   if [ -z "$parsed" ]; then
     error "$root" "the task document $doc cannot be read" "$id"
-    parsed='{"time": null, "reason": null, "times": 0, "see": null, "handoff": []}'
+    parsed='{"time": null, "reason": null, "times": 0, "from": null, "stopped": null, "see": null, "handoff": []}'
     doc=
   fi
-  for file in "$home/commands/$id · "*.log; do
-    if [ -f "$file" ] && { [ -z "$log" ] || [ "$file" -nt "$log" ]; }; then log=$file; fi
-  done
-  if [ -z "$log" ]; then
+  # The task's own step first: a loop cap can leave another step's exit before an agent's stop.
+  from=$(jq -r '.from // empty' <<< "$parsed")
+  at=${step:-$(jq -r '.stopped // empty' <<< "$parsed")}
+  file=$home/commands/$id' · '$at.log
+  if [[ $at =~ ^[a-z0-9][a-z0-9_-]*$ ]] && [ -f "$file" ]; then
+    log=$file
+  elif [ "$from" = "$at" ]; then
     file=$(jq -r '.see // empty' <<< "$parsed")
     if [ -n "$file" ] && [ -f "$file" ]; then log=$file; fi
   fi
@@ -164,13 +176,14 @@ read_project() {
   if [ -n "$task" ] && jq -e --arg t "$task" 'any(.tasks[]; .id == $t)' > /dev/null <<< "$list"; then
     found=1
   fi
-  while IFS=$'\t' read -r id step state; do
+  # Not a tab: it is IFS whitespace, so an empty step would shift the state into it.
+  while IFS=$'\x1f' read -r id step state; do
     [ -n "$id" ] || continue
     # The id goes into a path: only spoolway's own alphabet is followed.
     if [[ ! $id =~ ^[a-z0-9][a-z0-9-]*$ ]]; then error "$root" "\`$id\` is not a task id"; continue; fi
     read_task "$home" "$root" "$id" "$step" "$state"
   done < <(jq -r --arg t "$task" '.tasks[] | select(.state == "blocked" or .state == "paused" or .state == "hook_failed")
-    | select($t == "" or .id == $t) | [.id, .stage // "", .state] | @tsv' <<< "$list")
+    | select($t == "" or .id == $t) | [.id, .stage // "", .state] | join("\u001f")' <<< "$list")
 }
 
 # root_of <home>: the checkout its project.toml names.

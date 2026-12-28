@@ -349,7 +349,9 @@ judgement about them. It reads the spoolway project of the current directory, or
   it, or before the loop-cap line that precedes it, and is `null` without one. `times` counts how many stops in a row, the last one included, had
   that reason; it is 1 when there is no reason.
 - `handoff` holds the Handoff notes that ask a person, told apart as `spoolway-repair` tells them.
-- `log` is the task's newest command-step log, `worktree` is `null` when the document names none.
+- `log` is the command-step log of that stop: that of the step the task stopped at, or the path an
+  exit line of that step names. It is `null` when the stop has none, as one in an agent step.
+- `worktree` is `null` when the document names none.
 - `pull_request` is that of the task's branch in this repository, not in an extra one. `state` is
   `OPEN`, `MERGED`, `CLOSED`, `none` when there is no pull request, or `unknown` when `gh` did not
   answer, which is never `none`.
@@ -369,12 +371,13 @@ The `stopped-triage` pipeline leaves one local report of every stopped task of t
 cause, its evidence, and whether Claude or a person acts next. It resumes, repairs and posts
 nothing. Its steps:
 
-1. `select`, a command: `stopped.sh`, the run's own task left out. With nothing stopped, or a failed
-   read, it goes to `publish`, so no agent runs.
+1. `select`, a command: `stopped.sh`, the run's own task left out. With no stopped task read, it
+   goes to `publish`, so no agent runs. The read is `failed` when no project was read, and `partial`
+   when one was and something was not.
 2. `diagnose`: an agent that starts `/spoolway-companion:unblock` over those tasks, read-only.
 3. `publish`, a command: replaces `latest.json` and `latest.md` in `.scratch/spoolway/stopped/` of
    the main checkout, each in one move. It does so on every run, saying that nothing is stopped or
-   that the read failed. Every selected task has a row; one the agent missed is marked "needs a
+   that the read failed or was incomplete. Every selected task has a row; one the agent missed is marked "needs a
    person". It refuses a path that is not git-ignored: put `.scratch/` in `.gitignore` or
    `.git/info/exclude`, which `collect` needs too.
 4. `collect`.

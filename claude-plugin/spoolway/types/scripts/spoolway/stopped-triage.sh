@@ -5,7 +5,7 @@
 #   stopped-triage.sh select    reads the project's stopped tasks with `stopped.sh`, leaves this
 #                               run's own task out and writes `selection.json` in the task's
 #                               scratch space: {read, errors, tasks}. `read` is `ok`, `partial`
-#                               (some tasks read, and `errors`) or `failed` (errors and no task).
+#                               (a project read, and `errors`) or `failed` (no project read).
 #                               Exit 0: there are tasks to diagnose. Exit 1: none, or the read
 #                               failed; the pipeline goes to `publish`, so no agent runs.
 #   stopped-triage.sh publish   joins `selection.json` with the rows the `diagnose` lane wrote to
@@ -44,12 +44,12 @@ select_tasks() {
   # What an earlier arrival left is never read as this run's.
   rm -f -- "$selection" "$diagnosis"
   out=$(cd "$root" && bash "$here/stopped.sh" < /dev/null) || rc=$?
-  if ! jq -e '(.tasks | type) == "array" and (.errors | type) == "array"' > /dev/null 2>&1 <<< "$out"; then
-    out=$(jq -cn --arg e "stopped.sh gave no answer (exit $rc)" '{tasks: [], errors: [{project: null, error: $e}]}')
+  if ! jq -e '(.projects | type) == "array" and (.tasks | type) == "array" and (.errors | type) == "array"' > /dev/null 2>&1 <<< "$out"; then
+    out=$(jq -cn --arg e "stopped.sh gave no answer (exit $rc)" '{projects: [], tasks: [], errors: [{project: null, error: $e}]}')
   fi
   result=$(jq -c --arg own "$own" '
     [.tasks[] | select(.id != $own)] as $tasks
-    | {read: (if .errors == [] then "ok" elif $tasks == [] then "failed" else "partial" end),
+    | {read: (if .projects == [] then "failed" elif .errors == [] then "ok" else "partial" end),
        errors, tasks: $tasks}' <<< "$out")
   printf '%s\n' "$result" > "$selection"
   jq -r '"select: read \(.read), \(.tasks | length) stopped task(s)",
@@ -89,6 +89,7 @@ def quoted: split("\n") | map("    " + .) | join("\n");
 "Written \(.generated_at) by run `\(.run)`. Each task's stop time is the one of its Status Log.",
 "",
 (if .read == "failed" then "**The read failed: which tasks are stopped is not known.**"
+ elif .tasks == [] and .read == "partial" then "**No stopped task was read; the read was incomplete, see Not read.**"
  elif .tasks == [] then "**Nothing is stopped.**"
  elif .read == "partial" then "**\(.tasks | length) stopped task(s); the read was incomplete, see Not read.**"
  else "**\(.tasks | length) stopped task(s).**" end),

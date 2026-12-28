@@ -139,6 +139,23 @@ step publish
 check "publish: it says the read was incomplete and names what was not read" \
   'json ".read == \"partial\"" && grep -qF "the read was incomplete" "$dest/latest.md" && grep -qF "task \`gone\`" "$dest/latest.md"' "$out"
 
+# One task document that cannot be parsed, and nothing stopped: the queue was still read.
+printf '{"dispatcher_pid": null, "tasks": [], "unparseable": ["half.md"]}' >"$ph/queue-list.json"
+step select
+check "select: a partial read with no task is partial, not failed, and no agent runs" \
+  '[ $status -eq 1 ] && jq -e ".read == \"partial\" and .tasks == []" "$scratch/selection.json" >/dev/null' "$out"
+step publish
+check "publish: it says the read was incomplete, never that nothing is stopped or that the read failed" \
+  'json ".read == \"partial\"" && grep -qF "the read was incomplete" "$dest/latest.md" && grep -qF "half.md" "$dest/latest.md" && ! grep -qF "Nothing is stopped" "$dest/latest.md" && ! grep -qF "The read failed" "$dest/latest.md"' "$out"
+
+# A reader that gives no answer read no project.
+mkdir -p "$work/mute"
+cp "$wt/scripts/spoolway/"*.sh "$work/mute/"
+printf 'exit 2\n' >"$work/mute/stopped.sh"
+step select "$work/mute"
+check "select: a reader with no answer is a failed read" \
+  '[ $status -eq 1 ] && jq -e ".read == \"failed\"" "$scratch/selection.json" >/dev/null' "$out"
+
 rm "$scratch/selection.json"
 step publish
 check "publish: with no selection at all the report is replaced by a failed read" \
