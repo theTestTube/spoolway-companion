@@ -5,15 +5,15 @@
 # else the last `<key>=<value>` line of `.spoolway/companion.env` at the root of the checkout the
 # caller runs in (COMPANION_ENV_FILE names another file). Prints the default, or nothing, when
 # neither sets the key; a step that needs the key is then a no-op. A variable that beats another
-# value of the file is named on standard error with the file, never either value: standard output
-# is the value alone.
+# value of the file (`same_setting`) is named on standard error with the file, never either value:
+# standard output is the value alone.
 companion_env() {
   local key=$1 default=${2:-} file value
   case $key in '' | *[!A-Za-z0-9_]* | [0-9]*) echo "companion_env: \`$key\` is no key name" >&2; return 64 ;; esac
   file=${COMPANION_ENV_FILE:-$(git rev-parse --show-toplevel 2> /dev/null || pwd)/.spoolway/companion.env}
   value=$(companion_file_value "$file" "$key")
   if [ -n "${!key:-}" ]; then
-    if [ -n "$value" ] && [ "$value" != "${!key}" ]; then
+    if [ -n "$value" ] && ! same_setting "$value" "${!key}"; then
       echo "companion_env: the environment variable $key wins over another value in $file" >&2
     fi
     printf '%s\n' "${!key}"
@@ -36,6 +36,21 @@ companion_file_value() {
   printf '%s' "$value"
 }
 
+# same_setting <file value> <environment value>: true when they are equal, as written or once a
+# leading `$HOME` or `~` of the file's value is expanded: the file is read with no expansion, so a
+# path may be written that way. No other variable is expanded.
+same_setting() {
+  local value=$1
+  [ "$value" != "$2" ] || return 0
+  [ -n "${HOME:-}" ] || return 1
+  case $value in
+    '~' | '~/'*) value=$HOME${value#'~'} ;;
+    '$HOME' | '$HOME/'*) value=$HOME${value#'$HOME'} ;;
+    *) return 1 ;;
+  esac
+  [ "$value" = "$2" ]
+}
+
 # inherited_settings <dir>: the names, one per line, of the environment variables that differ from
 # `.spoolway/companion.env` of the checkout <dir> is in: each key the file sets (COMPANION_ENV_FILE
 # names another file) whose variable is set, not empty and another value, and each variable whose
@@ -53,12 +68,12 @@ inherited_settings() {
     if [ -f "$file" ]; then
       while IFS= read -r key; do
         case $key in *PIN_DRIFT*) continue ;; esac
-        if [ -n "${!key:-}" ] && [ "${!key}" != "$(companion_file_value "$file" "$key")" ]; then echo "$key"; fi
+        if [ -n "${!key:-}" ] && ! same_setting "$(companion_file_value "$file" "$key")" "${!key}"; then echo "$key"; fi
       done < <(sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$file")
     fi
     while IFS= read -r key; do
       case $key in
-        *PIN_DRIFT*) if [ -n "${!key:-}" ] && [ "${!key}" != "$(companion_file_value "$tracked" "$key")" ]; then echo "$key"; fi ;;
+        *PIN_DRIFT*) if [ -n "${!key:-}" ] && ! same_setting "$(companion_file_value "$tracked" "$key")" "${!key}"; then echo "$key"; fi ;;
       esac
     done < <(compgen -e)
   } | sort -u
