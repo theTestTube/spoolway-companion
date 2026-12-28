@@ -105,9 +105,11 @@ It writes nothing and never blocks the session. Its test is `tests/spoolway-miss
 
 ### Before the first run in a new clone
 
-A lane starts Claude Code with nobody at the pane, so a question at startup stops it. spoolway then
-parks the task on `blocked`, with `blocked during startup` or `max_launches` as the reason. Start
-`claude` once in each of these folders, accept its trust question and leave:
+A lane starts Claude Code with nobody at the pane, so a question at startup stops it. On spoolway
+0.21.0, a Claude lane that opens on a trust dialog keeps its pane open and the task waits for your
+answer: the board's NEXT reads ``trust <folder>: press Yes in pane `<task> · <step>` ``, and the
+lane gets its opening prompt once you have answered. To answer it ahead of time, start `claude` once
+in each of these folders, accept its trust question and leave:
 
 - the clone itself, which also covers the worktrees spoolway cuts from it;
 - the project's home, `~/.spoolway/<repository>-<suffix>`, which spoolway creates on its first use
@@ -266,7 +268,7 @@ task is handed to `spoolway-repair`. Its own script, `skills/unblock/probe.sh <p
 pid>]`, prints the two pin-drift variables, and nothing else of any environment, as the caller, the
 dispatcher and the terminal session manager (`herdr` or `tmux`) hold them, and whether the dispatcher
 started, or last loaded, before the newest pipeline, `config.toml` or override file. It reads Linux
-`/proc` and needs `bash`, `jq`, `pgrep`, `ps`, `timeout` and `spoolway` 0.19.0.
+`/proc` and needs `bash`, `jq`, `pgrep`, `ps`, `timeout` and `spoolway` 0.21.0.
 `tests/spoolway-unblock.test.sh` runs it offline.
 
 **`/spoolway-companion:spoolway-repair <task-id>`**, which only a person can start, diagnoses a doomed spoolway task, salvages what cleanup would destroy, and advances or retreats it with the person. has no description and is hidden from the model, so a session that
@@ -367,7 +369,7 @@ holds. The object is still printed with everything that was read, and the exit i
 or a missing `jq` exits 2 and prints no object. A task that exists and is not stopped gives no task
 and exit 0. Each `spoolway` and `gh` call has a time limit of 30 seconds (`STOPPED_TIMEOUT`).
 
-It needs `bash`, `jq`, `gh`, `timeout` and `spoolway` 0.19.0. `tests/spoolway-stopped.test.sh`
+It needs `bash`, `jq`, `gh`, `timeout` and `spoolway` 0.21.0. `tests/spoolway-stopped.test.sh`
 runs it offline, under a stub `spoolway` and the fake `gh`.
 
 ### The daily stopped-task triage
@@ -408,7 +410,7 @@ routine = "daily-stopped-triage"
 base = "main"
 ```
 
-A job is fired by the dispatcher, and on spoolway 0.19.0 that sets three limits:
+A job is fired by the dispatcher, and on spoolway 0.21.0 that sets three limits:
 
 - It fires only while `spoolway dispatch` runs.
 - A window missed with the dispatcher down is not caught up when it starts.
