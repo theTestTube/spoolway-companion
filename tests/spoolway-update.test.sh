@@ -32,13 +32,19 @@ case "${1:-}" in -s) echo Linux ;; -m) echo x86_64 ;; *) echo Linux ;; esac
 STUB
 
 # spoolway: the As-Is, version from $AS_IS; queue list --json from $HOME/.spoolway/<home>.json,
-# found by -C <root>; the three probed commands succeed unless a marker file says otherwise.
+# found by -C <root>; config list from $HOME/config-list, refused when it is absent, each call logged;
+# the three probed commands succeed unless a marker file says otherwise.
 mkdir -p "$work/asis"
 cat > "$work/asis/spoolway" <<'STUB'
 #!/usr/bin/env bash
 v=${FAKE_VERSION:-0.17.0}
 case "$1" in
   --version) echo "spoolway $v"; exit 0 ;;
+  config)
+    echo "$PWD $*" >> "$HOME/config.log"
+    [ "$*" = "config list" ] || exit 2
+    [ -f "$HOME/config-list" ] || { echo "spoolway: unknown key in config.toml" >&2; exit 1; }
+    cat "$HOME/config-list"; exit 0 ;;
   queue)
     [ "$2 $3" = "list --json" ] || exit 2
     [ "$4" = -C ] || exit 2
@@ -165,6 +171,43 @@ check "probe-run: ran spoolway with the To-Be's version, not the As-Is's" 'grep 
 rm -f "$HOME"/fail-*
 out=$(cd "$(consumer bare)" && bash "$setup" probe-run 2>&1); status=$?
 check "probe-run: without a probe it says to run probe first" '[ $status -ne 0 ] && grep -q "run probe" <<<"$out"' "$out"
+
+# --- shared-dir -----------------------------------------------------------------------------
+sd=$(consumer shared); printf '[dispatch]\nlane_quiet = "15m"\n' > "$sd/.spoolway/config.toml"
+git -C "$sd" add -A; git -C "$sd" commit -q -m config
+# The lines as `spoolway config list` prints them, a near-named key on each side of shared.dir.
+listing() { printf 'issue_tracking.hook                               = \nshared.directory                                  = /wrong\nshared.dir                                        = %s\nshared.enabled                                    = true\n' "$1" > "$HOME/config-list"; }
+shared() { (cd "$sd" && FAKE_VERSION=${1:-0.21.0} bash "$setup" shared-dir 2>&1); }
+sdbefore=$(snapshot "$sd")
+listing ''
+out=$(shared)
+check "shared-dir: a blank value on 0.21.0 is the one state that asks" '[ "$out" = "shared-dir	blank" ]' "$out"
+listing '~/team ledger=a'
+out=$(shared)
+check "shared-dir: a value already set is printed whole, spaces and = included" '[ "$out" = "shared-dir	set	~/team ledger=a" ]' "$out"
+rm -f "$HOME/config.log"
+out=$(shared 0.20.0)
+check "shared-dir: a spoolway older than 0.21.0 is skipped with the reason, and its config is not read" \
+  '[ "$out" = "shared-dir	old	spoolway 0.20.0 is older than 0.21.0, which added [shared]" ] && [ ! -e "$HOME/config.log" ]' "$out"
+rm -f "$HOME/config-list"
+out=$(shared)
+check "shared-dir: a failed read is unreadable, never blank" '[ "$out" = "shared-dir	unreadable	spoolway config list failed: spoolway: unknown key in config.toml" ]' "$out"
+printf 'shared.enabled                                    = true\n' > "$HOME/config-list"
+out=$(shared)
+check "shared-dir: an output without the key is unreadable, never blank" '[ "$out" = "shared-dir	unreadable	spoolway config list prints no shared.dir" ]' "$out"
+listing ''; rm -f "$HOME/config.log"
+# A checkout `spoolway init` never ran in: apply alone leaves a .spoolway/ the binary would take.
+nc=$(consumer noconfig)
+out=$(cd "$sd" && FAKE_VERSION=0.21.0 bash "$setup" shared-dir "$nc" 2>&1)
+check "shared-dir: a project spoolway init has not set up is named, and no config is read" \
+  '[[ "$out" == "shared-dir	not-set-up	no .spoolway/config.toml in $nc;"* ]] && [ ! -e "$HOME/config.log" ]' "$out"
+out=$(cd "$nc" && FAKE_VERSION=0.21.0 bash "$setup" shared-dir "$sd" 2>&1)
+check "shared-dir: it reads in the checkout it is given" '[ "$out" = "shared-dir	blank" ] && grep -qx "$sd config list" "$HOME/config.log"' "$out"
+out=$(cd "$sd" && PATH=/usr/bin:/bin bash "$setup" shared-dir 2>&1)
+if ! PATH=/usr/bin:/bin command -v spoolway > /dev/null; then
+  check "shared-dir: no spoolway on the PATH is named" '[ "$out" = "shared-dir	no-spoolway	spoolway --version prints nothing" ]' "$out"
+fi
+check "shared-dir: nothing in the checkout changed" '[ "$(snapshot "$sd")" = "$sdbefore" ]'
 
 # --- fresh-id -------------------------------------------------------------------------------
 git -C "$c" push -q origin main:refs/heads/task/old-one

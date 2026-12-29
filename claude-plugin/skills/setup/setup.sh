@@ -6,6 +6,7 @@
 #   setup.sh plan <answers> [<consumer>]     what apply would do; writes nothing
 #   setup.sh apply <answers> [<consumer>]    add what is missing, on a branch, uncommitted
 #   setup.sh labels <owner/repo> [--create]  the spoolway:* labels the repository lacks
+#   setup.sh shared-dir [<consumer>]         what the effective shared.dir holds there; reads only
 #   setup.sh bump [<consumer>]               update the companion's install, retake what it ships in a
 #                                            checkout and branch of its own, and commit it there;
 #                                            a retake that moves only the lock's revision is no bump
@@ -75,7 +76,7 @@ installed=$config_dir/plugins/installed_plugins.json
 
 die() { echo "spoolway-setup: $*" >&2; exit 1; }
 usage() {
-  echo "usage: setup.sh detect [<consumer>] | plan|apply <answers> [<consumer>] | labels <owner/repo> [--create] | bump [<consumer>] | pages <checkout> | pin-pages <checkout> <slug>... | bump-pr <checkout> | bump-finish <checkout> | memex plan|apply <answers> | prune [--dry-run] | spoolway-version [<version>] | gap <to> | probe <version> | probe-run [<dir>] | queue-snapshot | discover | salvage <task> | fresh-id <id>..." >&2
+  echo "usage: setup.sh detect [<consumer>] | plan|apply <answers> [<consumer>] | labels <owner/repo> [--create] | shared-dir [<consumer>] | bump [<consumer>] | pages <checkout> | pin-pages <checkout> <slug>... | bump-pr <checkout> | bump-finish <checkout> | memex plan|apply <answers> | prune [--dry-run] | spoolway-version [<version>] | gap <to> | probe <version> | probe-run [<dir>] | queue-snapshot | discover | salvage <task> | fresh-id <id>..." >&2
   exit 64
 }
 say() { printf '%s\n' "$*"; }
@@ -1135,6 +1136,29 @@ scratch_root() {
 update_dir() { scratch_root; mkdir -p "$scratch/spoolway-$1-to-$2"; }
 as_is() { local v; v=$(sp_version spoolway); [ -n "$v" ] || die "spoolway --version prints nothing"; printf '%s\n' "$v"; }
 
+# shared-dir: whether the person is to be asked for spoolway's shared folder, as one line
+# `shared-dir<TAB><state>[<TAB><detail>]`. It reads with the spoolway on the PATH, the copy that
+# would run the write, and writes nothing in the checkout: the skill writes the override itself, on
+# the person's yes. Only `blank` asks; a read that fails is `unreadable`, never `blank`.
+SHARED_SINCE=0.21.0
+shared_dir() {
+  local v out line
+  v=$(sp_version spoolway)
+  if [ -z "$v" ]; then say "shared-dir	no-spoolway	spoolway --version prints nothing"; return; fi
+  if vgt "$SHARED_SINCE" "$v"; then say "shared-dir	old	spoolway $v is older than $SHARED_SINCE, which added [shared]"; return; fi
+  # The binary takes any .spoolway/ for a project, the one apply just created included, so the
+  # config `spoolway init` writes is what says the project is set up.
+  if [ ! -f "$consumer/$CONFIG" ]; then say "shared-dir	not-set-up	no $CONFIG in $consumer; \`spoolway init\` writes it"; return; fi
+  if ! out=$(cd "$consumer" && spw 30 config list 2>&1); then
+    say "shared-dir	unreadable	spoolway config list failed: ${out%%$'\n'*}"; return
+  fi
+  line=$(grep -m 1 -E '^shared\.dir[[:space:]]*=' <<< "$out") || { say "shared-dir	unreadable	spoolway config list prints no shared.dir"; return; }
+  line=${line#*=}
+  line=${line#"${line%%[![:space:]]*}"}
+  line=${line%"${line##*[![:space:]]}"}
+  if [ -n "$line" ]; then say "shared-dir	set	$line"; else say "shared-dir	blank"; fi
+}
+
 # spoolway-version [<version>]: As-Is, every copy on the PATH, To-Be and the direction.
 spoolway_version() {
   local want=${1:-} asis tobe kind=latest tag p v
@@ -1438,6 +1462,7 @@ case "${1:-}" in
   plan) [ $# -ge 2 ] && [ $# -le 3 ] || usage; answers=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); consumer=$(consumer_dir "${3:-}"); dry=1; apply ;;
   apply) [ $# -ge 2 ] && [ $# -le 3 ] || usage; answers=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); consumer=$(consumer_dir "${3:-}"); apply ;;
   labels) [ $# -ge 2 ] && [ $# -le 3 ] || usage; labels "$2" "${3:-}" ;;
+  shared-dir) [ $# -le 2 ] || usage; consumer=$(consumer_dir "${2:-}"); shared_dir ;;
   bump) [ $# -le 2 ] || usage; consumer=$(consumer_dir "${2:-}"); bump ;;
   pages) [ $# -eq 2 ] || usage; consumer=$(consumer_dir "$2"); pages "$consumer" ;;
   pin-pages) [ $# -ge 3 ] || usage; consumer=$(consumer_dir "$2"); co=$consumer; shift 2; pin_pages "$co" "$@" ;;

@@ -17,7 +17,7 @@ It asks, `setup.sh` beside this file finds and writes. On a first install and on
 
 `setup.sh` never overwrites a consumer file: in a file that exists it only adds missing keys or entries, and a differing value is reported and left. In a new consumer's `.claude/settings.json` it adds only the github pointer to the catalogue and the `enabledPlugins` id, when missing; an inline entry is reported and left, and a bump never edits that file. Do not edit a file by hand to get past what it kept or refused.
 
-One part is the machine's, not the branch's. `setup.sh memex` writes memex's config (`~/.memex/config.toml`) and the user's systemd timer. None of it shows in `git status` or in the pull request, so plan it, show it and confirm it apart from the checkout's files. It follows the same rule: it adds what is missing, reports a differing value and keeps it, and it never removes a timer.
+One part is the machine's, not the branch's. `setup.sh memex` writes memex's config (`~/.memex/config.toml`) and the user's systemd timer. None of it shows in `git status` or in the pull request, so plan it, show it and confirm it apart from the checkout's files. It follows the same rule: it adds what is missing, reports a differing value and keeps it, and it never removes a timer. spoolway's shared folder is the machine's too (see [The shared folder](#the-shared-folder)).
 
 ## A bump
 
@@ -60,21 +60,48 @@ rename. It refuses, writing nothing, when the result would leave a plugin with n
    8. `auto_index_on_search`: ask the person to review it, and say what it does. With `true`, every `memex search` first re-scans the agent history (cached for `scan-cache-ttl`, an hour by default) and indexes what is new. With `false`, a search only reads, and the index is as fresh as the last indexing pass. Recommend the value that follows from question 7: `false` when a timer is scheduled, because the timer is then the one writer and a search does no scan work of its own (memex's own `daemon enable` makes the same choice and leaves the note "Background indexing handles freshness; avoid duplicate scan work during search"); `true` when nothing is scheduled, because nothing else would ever refresh the index. Name the cost of the recommendation: with `false` and `boot`, a search can miss the current session's work, and one `memex index` by hand brings it in. A value `config.toml` already holds is kept and reported.
 4. Write the answers to a file outside the checkout, one `key=value` per line: `topology` (`mono`|`multi`), `extra_repos` (space-separated) and `worktree_root` (written to `companion.env` as `EXTRA_REPOS` and `EXTRA_WORKTREE_ROOT` for a multi-repo), `repos_rule`, `pipelines` (space-separated, or `all`), `issue_tracking` (`yes`|`no`), `project_key`, `companion_repo` (the catalogue's `owner/repo`; leave it out for `theTestTube/spoolway-companion`), `wiki` (`yes`|`no`), `wiki_repo` (the `owner/repo` of llm-wiki's catalogue) and `wiki_marketplace` (its name, `llm-wiki` by default), one `checks=<command>` line per gate command, and the `companion.env` keys in upper case: `RUN_REPORT_REPO`, `FINDINGS_REPO`, `MATERIALIZING_REPO`, `PAGES_DIR`, `PAGES_LOG`, `PAGES_COMPILE_PATTERN`, `PAGES_GATE`, `PAGES_COMMIT_PREFIX`, `PIN_DRIFT_PROTECTED`, `MATERIALIZING_GATES`, `MATERIALIZING_ALLOWED`. Leave out what was not answered. The machine's two answers are `memex_schedule` (`none`|`hourly`|`boot`) and `memex_auto_index_on_search` (`true`|`false`); they stay in lower case, because an upper-case key goes to `companion.env`, and only `setup.sh memex` reads them.
 5. Run `bash <base>/setup.sh plan <answers>` and, when issue tracking is on, `bash <base>/setup.sh labels <owner/repo>`. Show both as the summary of what will be written and created. When the memex keys were answered, also run `bash <base>/setup.sh memex plan <answers>` and show it apart, under "on this machine, not in the branch". Ask the person to confirm. On a no, change the answers and show the summary again.
-6. On a yes: `bash <base>/setup.sh apply <answers>`, then `bash <base>/setup.sh labels <owner/repo> --create` when issue tracking is on. It creates only missing labels and never edits one. When the memex keys were answered, `bash <base>/setup.sh memex apply <answers>` last: installing the timer starts it, so one pass runs right away. Show what each printed.
+6. On a yes: `bash <base>/setup.sh apply <answers>`, then `bash <base>/setup.sh labels <owner/repo> --create` when issue tracking is on. It creates only missing labels and never edits one. When the memex keys were answered, `bash <base>/setup.sh memex apply <answers>` last: installing the timer starts it, so one pass runs right away. Show what each printed. Then take [The shared folder](#the-shared-folder) for this checkout.
 7. When it reports `docs/agents/issue-tracker.md` or `docs/agents/triage-labels.md` missing, or the tracker doc without its "Wayfinding operations" section, say so and offer to run `/setup-matt-pocock-skills`; run it only on the person's yes. Never edit those files here.
 8. Show `git status --short`, every `to do:` line (the memex ones too: they are not in `git status`), and what to restart.
 
-Done when the person has the branch with the files uncommitted, what was written on the machine named apart, and every `to do:` line in front of them.
+Done when the person has the branch with the files uncommitted, `shared.dir` set, kept or its reason said, what was written on the machine named apart, and every `to do:` line in front of them.
+
+## The shared folder
+
+With `shared.dir` set, spoolway publishes into that folder. Both roads take this section: [A first install](#a-first-install) after `apply`, and [A spoolway update](#a-spoolway-update) once the person has installed the new binary. It is the one override this skill writes: every other override stays the person's.
+
+Run `bash <base>/setup.sh shared-dir <root>`, `<root>` being the checkout, and act on the state it prints.
+
+**What a publish writes**, said before the folder is asked for or the command is left to the person: into the folder go the spend ledger as CSV, every finished task file whole, with its lane text and its absolute paths, and the problem log. A running dispatcher takes the setting on its next pass, and publishes when it starts and then every `publish_every`, so whoever reads the folder reads all of that.
+
+
+- `set`: say the value and keep it. Ask nothing.
+- `old`: say why the question is skipped, in the line's words. Ask nothing.
+- `not-set-up`: the command has nowhere to write. Say the line's reason and what a publish writes, then leave two `to do:` lines in order: `spoolway init` in `<root>`, and the command below with `<folder>` for the person to fill in.
+- `no-spoolway` or `unreadable`: the value cannot be read, so one may already be set: give no command that writes it. Say the line's reason, and leave as a `to do:` line: clear it, run `setup.sh shared-dir <root>` again, and take the state it prints.
+- `blank`: ask.
+  1. Before asking, say what a publish writes.
+  2. Ask for the folder, an absolute path or one that starts with `~`. Offer none of your own.
+  3. Show the exact command, with the person's folder in it:
+
+     ```
+     timeout 30 spoolway config override -C <root> --set 'shared.dir=<folder>' < /dev/null
+     ```
+
+  4. Run it only on the person's yes. Never run it with an empty folder: it writes the blank. On a no, leave `shared.dir` blank and say so.
+  5. Run `setup.sh shared-dir <root>` again and show the line.
+
+It writes into this machine's override layer for the project, never into the tracked `.spoolway/config.toml` and never into the branch, so name it with what was written on the machine. Set no other `[shared]` key, run no `spoolway publish` and create no repository for the folder.
 
 ## A spoolway update
 
-The checkout runs [spoolway](https://github.com/marvingygas/spoolway) at one release, the **As-Is** (`spoolway --version`). The **To-Be** is the release the person names, or the latest. The **gap** is everything the checkout holds that the To-Be changes. The **probe** is a copy of the To-Be binary in `./.scratch/`, hash-checked and never installed, that every later step runs against the checkout. This road reads, probes and drafts; it writes only under `./.scratch/spoolway-<As-Is>-to-<To-Be>/` (`<dir>` below) and changes no file of the checkout. Check `git check-ignore -q .scratch` first: when it fails, stop and ask the person to ignore `./.scratch/`.
+The checkout runs [spoolway](https://github.com/marvingygas/spoolway) at one release, the **As-Is** (`spoolway --version`). The **To-Be** is the release the person names, or the latest. The **gap** is everything the checkout holds that the To-Be changes. The **probe** is a copy of the To-Be binary in `./.scratch/`, hash-checked and never installed, that every later step runs against the checkout. This road reads, probes and drafts; it writes only under `./.scratch/spoolway-<As-Is>-to-<To-Be>/` (`<dir>` below) and changes no file of the checkout. The one write outside it is [The shared folder](#the-shared-folder), at step 6. Check `git check-ignore -q .scratch` first: when it fails, stop and ask the person to ignore `./.scratch/`.
 
-`setup.sh` runs the update road's reads: each subcommand below (`bash <base>/setup.sh <subcommand>`, from the checkout's root) prints tab-separated lines the skill reads, writes only under `./.scratch/`, installs nothing and runs `sync` never. Read its output instead of typing the calls it replaces; a call it has no subcommand for is typed as follows. Every spoolway call is `timeout <n> spoolway … < /dev/null`, and `<n>` is as long as the command needs. The reads are `--version`, `whats-new`, `task contract`, `config contract|path|list`, `override list`, `pipeline list|show|check`, `doctor --no-live`, `queue list|show|route`, `lane`, `eval` and `sync --dry-run`. Run `sync` only with `--dry-run`: without a terminal it takes its write without asking. Read the board with `queue list` and `queue route`; `config override`, `config edit`, bare `spoolway queue` and bare `spoolway dispatch` open an editor or a screen, so leave them out.
+`setup.sh` runs the update road's reads: each subcommand below (`bash <base>/setup.sh <subcommand>`, from the checkout's root) prints tab-separated lines the skill reads, writes only under `./.scratch/`, installs nothing and runs `sync` never. Read its output instead of typing the calls it replaces; a call it has no subcommand for is typed as follows. Every spoolway call is `timeout <n> spoolway … < /dev/null`, and `<n>` is as long as the command needs. The reads are `--version`, `whats-new`, `task contract`, `config contract|path|list`, `override list`, `pipeline list|show|check`, `doctor --no-live`, `queue list|show|route`, `lane`, `eval` and `sync --dry-run`. Run `sync` only with `--dry-run`: without a terminal it takes its write without asking. Read the board with `queue list` and `queue route`; `config override`, `config edit`, bare `spoolway queue` and bare `spoolway dispatch` open an editor or a screen, so leave them out. The one exception is `config override --set shared.dir=<folder>`, which opens none: [The shared folder](#the-shared-folder) runs it on the person's word.
 
-**The person's word** is a yes, in this session, to the exact command, download or draft you have just shown. A download, an issue, a queue add and every move of a task (`queue pause`, `queue unqueue`, `resume`) each need their own.
+**The person's word** is a yes, in this session, to the exact command, download or draft you have just shown. A download, an issue, a queue add, every move of a task (`queue pause`, `queue unqueue`, `resume`) and each write of `shared.dir` each need their own.
 
-**To do** lines are the person's: installing the binary, starting or stopping the dispatcher, taking a `sync`, changing an override, `spoolway dispatch reload`, pushing a branch. Name each as a `to do:` line with the exact command; the person runs it.
+**To do** lines are the person's: installing the binary, starting or stopping the dispatcher, taking a `sync`, changing an override (all but [The shared folder](#the-shared-folder)), `spoolway dispatch reload`, pushing a branch. Name each as a `to do:` line with the exact command; the person runs it.
 
 What past gaps hit is in [update-gotchas.md](update-gotchas.md): each trap with the command that shows whether it holds on this one. Read it before step 2.
 
@@ -149,4 +176,6 @@ Done when every `to do:` line stands in that order, each with the command that s
 
 When the person says the install is done, run the `--version`, `sync --dry-run`, `pipeline check` and `doctor --no-live` of step 2 again, save them under `<dir>/after/`, and compare them with `<dir>/to-be/`.
 
-Done when each output equals its probe counterpart, or each difference is named with its cause.
+Then, with the new binary installed, take [The shared folder](#the-shared-folder) for each consumer confirmed in 2b, with its own `<root>` and its own yes.
+
+Done when each output equals its probe counterpart, or each difference is named with its cause, and each consumer's `shared.dir` is set, kept or its reason said.
