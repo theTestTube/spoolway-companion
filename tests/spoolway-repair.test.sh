@@ -4,7 +4,7 @@
 # `blocked`, a synthetic scratch space and synthetic command logs. `spoolway` and `gh` are stubs on
 # PATH; every call is logged, so the test can show what the script never touched. The roads
 # (choose, advance, retreat, record) are replayed the same way: the stub answers `--help` from the
-# help text of spoolway 0.19.0 (captured from the binary's own `--help`, not written by hand) and
+# help text of spoolway 0.21.0 (captured from the binary's own `--help`, not written by hand) and
 # refuses a real resume or unqueue, and the unqueue is simulated by hand, as the release notes and
 # the issue's probe describe it: worktree and local branch deleted, with no commit first.
 # The assertions are on conclusions and on files, never on wording.
@@ -60,7 +60,7 @@ cat >"$work/bin/spoolway" <<EOF
 # Stub: answers the read-only calls the script may make, and logs every call.
 echo "\$*" >>"$work/spoolway.calls"
 [ "\${1:-}" = -C ] && shift 2
-[ "\${1:-}" = --version ] && { echo "spoolway 0.19.0"; exit 0; }
+[ "\${1:-}" = --version ] && { echo "spoolway 0.21.0"; exit 0; }
 case "\$1 \$2" in
   "task contract") printf '{"output": {"dir": "$work/home/pending"}}' ;;
   "queue show") [ -f "$work/task-\$3.md" ] && cat "$work/task-\$3.md" || { echo "no such task" >&2; exit 1; } ;;
@@ -149,6 +149,15 @@ run diagnose nope; [ "$status" != 0 ] && pass "diagnose: an unknown task exits n
 sed -e 's/^stage: blocked/stage: done/' -e '/^blocked_from:/d' "$work/task-$TASK.md" >"$work/task-finished.md"
 out="$(PATH="$work/bin:$PATH" REPAIR_REPO="$checkout" bash "$script" diagnose finished 2>/dev/null)"
 expect "diagnose: a task past blocked is reported as not blocked" '.cause.kind == "not-blocked" and .plain_resume == null'
+
+# A task held at cleanup (spoolway 0.21.0, `cleanup_hold`): a plain resume goes to `done`, whatever
+# `blocked_from` says, on `blocked` and on `paused` alike.
+for stage in blocked paused; do
+  sed -e "s/^stage: blocked/stage: $stage\ncleanup_hold: true/" -e "s/^id: .*/id: held-$stage/" "$work/task-$TASK.md" >"$work/task-held-$stage.md"
+  run diagnose "held-$stage"
+  expect "cleanup hold on $stage: a plain resume goes to done, not to the step it stopped from" \
+    '.plain_resume.step == "done" and .plain_resume.outcome == "runs" and .plain_resume.chain == ["done"] and .plain_resume.passes_at_once == [] and .blocked_from == "implement"'
+done
 
 # A dispatcher pid that no longer exists is reported as stale, not as a running dispatcher.
 printf '{"dispatcher_pid": 4194999, "tasks": []}' >"$work/queue-list.json"
@@ -343,7 +352,7 @@ printf '{"dispatcher_pid": null, "tasks": []}' >"$work/queue-list.json"
 printf 'written after the salvage\n' >"$work/home/scratch/$TASK/late.txt"
 run retreat "$TASK"; expect "retreat: refuses while the scratch space holds an unsalvaged file" '.refused == ["salvage-incomplete"] and .steps == []'
 rm "$work/home/scratch/$TASK/late.txt"
-! grep -q -- '--force' "$fixture/unqueue-help.txt" && pass "fixture: 0.19.0's unqueue help offers no --force" || fail "fixture: 0.19.0's unqueue help offers no --force"
+! grep -q -- '--force' "$fixture/unqueue-help.txt" && pass "fixture: 0.21.0's unqueue help offers no --force" || fail "fixture: 0.21.0's unqueue help offers no --force"
 printf '      --force\n          Interrupt any live agent lane\n' >>"$work/unqueue-help.txt"
 run retreat "$TASK"; expect "retreat: a binary whose unqueue help still offers --force is not the one observed: no step" '.refused == ["unqueue-help-not-0-19"] and .steps == []'
 cp "$fixture/unqueue-help.txt" "$work/unqueue-help.txt"
@@ -359,14 +368,16 @@ expect "retreat: the commit step stages and commits the worktree's loose work, i
   '[.steps[] | select(.do == "commit")][0] | .files == 1 and (.command | join(" ") | contains("add -A") and contains("commit -m")) and (.command[-1] | test("^chore\\(smoke-implement-spec\\): "))'
 expect "retreat: the push names the task's branch" '[.steps[] | select(.do == "push")][0].command[-2:] == ["origin","task/smoke-implement-spec"]'
 expect "retreat: what to expect — the loose file is committed by the retreat, the local branch is deleted by the unqueue" \
-  '.expect.observed_with == "spoolway 0.19.0" and .expect.uncommitted.files == 1 and .expect.uncommitted.committed_by_the_retreat and .expect.worktree.removed and .expect.branch.local == "deleted by the unqueue"'
+  '.expect.stated_by == "spoolway 0.21.0 help text, docs and release notes" and .expect.observed_live == false and .expect.uncommitted.files == 1 and .expect.uncommitted.committed_by_the_retreat and .expect.worktree.removed and .expect.branch.local == "deleted by the unqueue"'
 ! jq -e '.. | strings | select(test("kept-with-wip|wip\\("))' <<<"$out" >/dev/null && pass "retreat: none of 0.6.0's kept-with-wip fates remains" || fail "retreat: none of 0.6.0's kept-with-wip fates remains"
 grep -qF 'chore(smoke-implement-spec): keep the work' "$retreat_draft" && grep -qi 'pushes them before the unqueue' "$retreat_draft" \
   && pass "retreat: the draft names the retreat's commit and says it precedes the unqueue" || fail "retreat: the draft names the retreat's commit and says it precedes the unqueue"
 expect "retreat: what to expect — scratch is deleted, the command logs stay" \
   '.expect.scratch == {files: 4, deleted: true} and .expect.commands == {files: 3, deleted: false}'
 expect "retreat: what to expect — the label stays, the counts are kept in pending and a re-queue drops them" \
-  '.expect.tracker.in_progress_label == "stays" and .expect.document.keeps_arrivals["implement-spec"] == 3 and .expect.document.a_requeue_keeps_them == false and .expect.unverified == []'
+  '.expect.tracker.in_progress_label == "stays" and .expect.document.keeps_arrivals["implement-spec"] == 3 and .expect.document.a_requeue_keeps_them == false and .expect.document.a_requeue_is_refused_while_the_remote_holds_the_branch and (.expect.document | has("a_requeue_reuses_the_branch") | not)'
+expect "retreat: what no 0.21.0 source states is listed as unverified, with 0.6.0 as its source" \
+  '.expect.unverified == {observed_on: "spoolway 0.6.0", fields: ["scratch.deleted", "commands.deleted", "document.keeps_arrivals", "document.a_requeue_keeps_them", "tracker"]}'
 [ -s "$retreat_draft" ] && pass "retreat: what was built and what was left is drafted" || fail "retreat: what was built and what was left is drafted"
 grep -q 'unqueue --help$' "$work/spoolway.calls" && pass "retreat: the unqueue's help is read from the binary" || fail "retreat: the unqueue's help is read from the binary"
 ! grep -q 'queue pause' "$work/spoolway.calls" && pass "retreat: no queue pause is called" || fail "retreat: no queue pause is called"
