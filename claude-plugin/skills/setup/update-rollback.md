@@ -52,6 +52,6 @@ Done when every task is unqueued or named as declined, every `to do:` line stand
 
 ## R6. Verify
 
-When the person says the older binary is installed, run `--version`, `pipeline check` and `doctor --no-live`, save them under `<dir>/after/`, and compare them with the probe's outputs of step 2.
+When the person says the older binary is installed, run `--version`, `pipeline check` and `doctor --no-live`, save them under `<dir>/after/`, and compare them with the probe's outputs of step 2. Then take [The shared folder](SKILL.md#the-shared-folder) as step 6 does: a binary older than it skips the question.
 
 Done when each output equals its probe counterpart, or each difference is named with its cause.

@@ -1,9 +1,10 @@
 # The setup skill
 
 `/spoolway-companion:setup` is started by a person in the consumer's checkout. Its mechanical half
-is `claude-plugin/skills/setup/setup.sh` (`detect`, `plan`, `apply`, `labels`, `bump`, `memex`,
-`prune`), tested by
-`tests/spoolway-setup.test.sh`. A consumer can still do the same by hand from
+is `claude-plugin/skills/setup/setup.sh` (`detect`, `plan`, `apply`, `labels`, `shared-dir`, `bump`,
+`memex`, `prune`), tested by
+`tests/spoolway-setup.test.sh` (`shared-dir` and the update road's reads by
+`tests/spoolway-update.test.sh`). A consumer can still do the same by hand from
 [extension-points.md](extension-points.md), [multi-repo.md](multi-repo.md) and
 [issue-tracking.md](issue-tracking.md).
 
@@ -58,9 +59,11 @@ confirms. It creates only the labels that are missing, and leaves its files unco
 branch for the user to review. It never commits, pushes or opens a pull request; only a
 [bump](#a-version-bump) does.
 
+Once the files are written it asks about [the shared folder](#the-shared-folder).
+
 ## Memex upkeep
 
-Unlike everything above, this part is the machine's, not the checkout's: `setup.sh memex plan` and
+Like [the shared folder](#the-shared-folder), this part is the machine's, not the checkout's: `setup.sh memex plan` and
 `setup.sh memex apply` write memex's `~/.memex/config.toml` and the user's systemd timer, and none
 of it shows in `git status` or the pull request. The same rule holds: it adds what is missing,
 reports a differing value and keeps it, and it never removes a timer. Answers are the lower-case
@@ -80,6 +83,22 @@ keys `memex_schedule` and `memex_auto_index_on_search`.
   search"), and `true` when nothing is scheduled, because nothing else would refresh the index. The
   cost of `false` with `boot` is that a search can miss the current session's work until the next
   login or a manual `memex index`.
+
+## The shared folder
+
+spoolway 0.21.0 added `[shared]`: with `dir` set, a publish copies the spend ledger as CSV, every
+finished task file (whole, with its lane text and absolute paths) and the problem log into that
+folder, and a running dispatcher publishes when it starts and then every `publish_every`. After a
+first install, and after a spoolway update once the person has installed the new binary, the skill
+reads the effective value with `setup.sh shared-dir <checkout>`. A value already set is reported
+and kept. On a blank one it says what a publish writes, asks for the folder, shows
+`spoolway config override --set 'shared.dir=<folder>'` and runs it only on the person's yes. A
+spoolway older than 0.21.0 skips the question and says why; a project `spoolway init` has not set
+up gets the command as a `to do:` line.
+
+This is the one override the skill writes: every other override is the person's. The folder is a
+path on one machine, so it goes in the override layer, never in the tracked `config.toml`, and the
+skill writes no folder of its own.
 
 ## The user-scope install
 
@@ -164,8 +183,9 @@ Restart Claude Code afterwards.
 ## A spoolway update
 
 Started as `/spoolway-companion:setup spoolway` (the latest release) or `/spoolway-companion:setup
-<version>`. It writes nothing outside `./.scratch/`; the checkout's files, the binary, the
-dispatcher and the queue stay as they are until the person acts.
+<version>`. It writes nothing outside `./.scratch/` but
+[the shared folder](#the-shared-folder) override, on the person's yes; the checkout's files, the
+binary, the dispatcher and the queue stay as they are until the person acts.
 
 1. **Review the gap.** The installed release (the As-Is) against the target (the To-Be), forward or
    back, with the notes of every release between them and `docs/migrations.md` read at the tag, never
@@ -184,7 +204,8 @@ dispatcher and the queue stay as they are until the person acts.
    and queues or opens nothing without the person's word. The rule that picks the run is in
    `update-runs.md` beside the skill.
 5. **Hand over.** Installing the binary, restarting the dispatcher, taking the `sync` and
-   `dispatch reload` are the person's and are named as `to do:` lines in order.
+   `dispatch reload` are the person's and are named as `to do:` lines in order. Once the new binary
+   is installed, it takes [the shared folder](#the-shared-folder) for each confirmed consumer.
 
 A rollback is a flight forward: running processes and tracked files already hold what the newer
 binary wrote. The skill lists every task queued or started under the installed release with what

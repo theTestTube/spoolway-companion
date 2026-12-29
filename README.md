@@ -255,8 +255,11 @@ release (or the one named, forward or back), probes that release's binary agains
 without installing it, maps the breaking changes onto the checkout's files, and drafts the runs
 the gap needs (Developing, Materializing, Architecting or Feeding-back) under `./.scratch/`. A
 rollback first proposes unqueueing every task and stops unless the person opts in in words. The
-install, the dispatcher, the `sync` and the reload stay the person's. Its mechanical half is
-`skills/setup/setup.sh` (`detect`, `plan`, `apply`, `labels`, `bump`); a consumer that
+install, the dispatcher, the `sync` and the reload stay the person's, and so is every override but
+one: after a first install or a spoolway update on 0.21.0 or later, a blank `shared.dir` makes the
+skill ask for the folder and run `spoolway config override --set 'shared.dir=<folder>'` on the
+person's yes. Its mechanical half is
+`skills/setup/setup.sh` (`detect`, `plan`, `apply`, `labels`, `shared-dir`, `bump`); a consumer that
 takes Materializing gets its five `materializing-*` scripts with the types.
 
 **`/spoolway-companion:unblock [<task>]`**, which a person, a session or a pipeline step can start,
