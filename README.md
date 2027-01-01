@@ -30,6 +30,9 @@ The project's vocabulary is in [GLOSSARY.md](GLOSSARY.md).
     chart per label with the open issues carrying it across those repositories, read-only.
   - `skills/worktree-prune/` (`/spoolway-companion:worktree-prune`) audits the workspace
     manager's linked worktrees and classes each one, read-only.
+  - `skills/pr-prune/` (`/spoolway-companion:pr-prune --repos <repo>,...`), which only a person can
+    start, brings every open pull request of the repositories named to merged, closed or held, in
+    step with the spoolway tasks that own them.
   - `skills/spoolway-model-sync/` (`/spoolway-companion:spoolway-model-sync --model opus --target 5.6`)
     moves a model family to another version in the types, then drafts the task that takes it in each
     consumer named by `--instances`.
@@ -149,7 +152,7 @@ implements in [docs/tracker-slot.md](docs/tracker-slot.md); the setup skill in
 | `PAGES_COMMIT_PREFIX` | `pins.sh` | the subject prefix of the pin commit |
 | `PIN_DRIFT_PROTECTED` | `hooks/pin-drift` | the path writes are denied under while the install is older than the lock or cannot be ordered; unset means no denial |
 | `RUN_REPORT_REPO` | `run-report.sh` | for run reports only: where they are filed; unset means the run's own repository. A repository without the `run-report` label is refused, on GitHub and on a tracker with a catalogue of labels; a tracker whose labels are free-form tags applies it |
-| `OWNER_LANGUAGE` | the prompts that ask the owner | the language and regional variety a lane writes its questions in; unset means Spanish from Spain, with no Rioplatense forms |
+| `OWNER_LANGUAGE` | the prompts that ask the owner, and the `pr-prune` skill | the language and regional variety a lane writes its questions in; unset means Spanish from Spain, with no Rioplatense forms |
 | `FINDINGS_REPO` | `findings.sh` | where the weekly digest lives; unset means the run's own repository |
 | `MATERIALIZING_REPO` | `/spoolway-companion:setup` only | the repository of Materializing's specs; the prompts read it from `docs/agents/projects.md`, where setup writes it too |
 | `MATERIALIZING_GATES` | `materializing-gates.sh` | the gate command, as words, that the `gates` step runs on what `document` wrote (for example `scripts/gates/run.sh lint links`); unset means no gate command runs |
